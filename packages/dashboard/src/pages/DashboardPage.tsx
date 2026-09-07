@@ -11,9 +11,17 @@ import { EmptyState } from '../components/EmptyState';
 import { NewBookingModal } from './agenda/NewBookingModal';
 import { useBookings, useBookingStats } from '../hooks/useBookings';
 
+/** Kort datumformaat voor de periode-regel, bijv. "7 sep". */
+function shortDate(dateStr?: string): string {
+  if (!dateStr) return '';
+  return format(new Date(dateStr + 'T00:00:00'), 'd MMM', { locale: nl });
+}
+
 export function DashboardPage() {
-  const today = format(new Date(), 'yyyy-MM-dd');
   const { data: stats, isLoading: statsLoading } = useBookingStats();
+  // De server bepaalt welke dag "vandaag" is in de tijdzone van de salon; de lijst
+  // hieronder moet dezelfde dag tonen als het cijfer op de kaart.
+  const today = stats?.date ?? format(new Date(), 'yyyy-MM-dd');
   const { data: todayBookings, isLoading: bookingsLoading } = useBookings({ date: today });
   const [showNewBooking, setShowNewBooking] = useState(false);
 
@@ -24,13 +32,21 @@ export function DashboardPage() {
     }).format(cents / 100);
   };
 
+  // Alle actieve medewerkers, ook met 0 afspraken: dan is in een oogopslag te zien
+  // dat er voor iemand niets staat, in plaats van dat die regel gewoon verdwijnt.
+  const perEmployee = stats?.perEmployee ?? [];
+  const weekPeriod = stats ? `${shortDate(stats.weekStart)} t/m ${shortDate(stats.weekEnd)}` : undefined;
+  const monthPeriod = stats
+    ? `${stats.monthBookingCount} afspra${stats.monthBookingCount === 1 ? 'ak' : 'ken'} in de hele maand`
+    : undefined;
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Dashboard</h1>
           <p className="text-gray-500 mt-1">
-            {format(new Date(), "EEEE d MMMM yyyy", { locale: nl })}
+            {format(new Date(today + 'T00:00:00'), 'EEEE d MMMM yyyy', { locale: nl })}
           </p>
         </div>
         <Button className="w-full sm:w-auto" icon={<Plus className="w-4 h-4" />} onClick={() => setShowNewBooking(true)}>
@@ -47,16 +63,24 @@ export function DashboardPage() {
             title="Afspraken vandaag"
             value={stats?.todayCount ?? 0}
             icon={<CalendarDays className="w-6 h-6" />}
+            breakdown={perEmployee.map((e) => ({ label: e.name, value: e.todayCount }))}
           />
           <Card
-            title="Afspraken deze week"
+            title={stats?.weekNumber ? `Afspraken week ${stats.weekNumber}` : 'Afspraken deze week'}
             value={stats?.weekCount ?? 0}
+            subtitle={weekPeriod}
             icon={<Clock className="w-6 h-6" />}
+            breakdown={perEmployee.map((e) => ({ label: e.name, value: e.weekCount }))}
           />
           <Card
-            title="Omzet deze maand"
+            title={stats?.monthLabel ? `Omzet ${stats.monthLabel}` : 'Omzet deze maand'}
             value={formatCurrency(stats?.monthRevenue ?? 0)}
+            subtitle={monthPeriod}
             icon={<TrendingUp className="w-6 h-6" />}
+            breakdown={[
+              { label: 'Al geweest', value: formatCurrency(stats?.monthRevenueRealized ?? 0) },
+              { label: 'Staat nog gepland', value: formatCurrency(stats?.monthRevenueUpcoming ?? 0) },
+            ]}
           />
           <Card
             title="Klanten totaal"
@@ -99,6 +123,10 @@ export function DashboardPage() {
                       </p>
                       <p className="text-xs text-gray-500 truncate">
                         {booking.service?.name}
+                        {/* Ook op mobiel zichtbaar bij wie de afspraak staat */}
+                        {booking.employee?.name && (
+                          <span className="sm:hidden"> · {booking.employee.name}</span>
+                        )}
                       </p>
                     </div>
                   </div>

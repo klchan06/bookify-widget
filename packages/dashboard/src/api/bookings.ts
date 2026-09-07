@@ -9,6 +9,32 @@ export interface BookingFilters {
   status?: BookingStatus;
 }
 
+/** Cijfers voor het dashboard. Alle datums in de tijdzone van de salon. */
+export interface BookingStats {
+  todayCount: number;
+  weekCount: number;
+  monthRevenue: number;
+  totalCustomers: number;
+  /** Vandaag volgens de salon, "2026-09-07" */
+  date: string;
+  weekNumber: number;
+  weekStart: string;
+  weekEnd: string;
+  /** "september 2026" */
+  monthLabel: string;
+  /** Omzet van afspraken die al geweest zijn, en van wat er nog aankomt deze maand */
+  monthRevenueRealized: number;
+  monthRevenueUpcoming: number;
+  monthBookingCount: number;
+  perEmployee: Array<{
+    employeeId: string;
+    name: string;
+    todayCount: number;
+    weekCount: number;
+    monthRevenue: number;
+  }>;
+}
+
 export interface CreateBookingData {
   salonId: string;
   serviceId: string;
@@ -64,12 +90,7 @@ export const bookingsApi = {
     return res.data.data;
   },
 
-  getStats: async (): Promise<{
-    todayCount: number;
-    weekCount: number;
-    monthRevenue: number;
-    totalCustomers: number;
-  }> => {
+  getStats: async (): Promise<BookingStats> => {
     const res = await apiClient.get('/bookings/stats');
     return res.data.data;
   },

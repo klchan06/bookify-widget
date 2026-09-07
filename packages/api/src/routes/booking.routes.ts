@@ -13,6 +13,7 @@ import {
 import { syncBookingToGoogle } from '../services/calendar.service.js';
 import { verifyManageToken } from '../utils/manageToken.js';
 import { resolvePricing, pricingForBooking, bookingPriceFrom, loadOverrideMap } from '../utils/pricing.js';
+import { today, weekRange, monthRange, isoWeekNumber, monthLabel } from '../utils/dates.js';
 import crypto from 'crypto';
 
 const router = Router();
@@ -393,45 +394,79 @@ router.post('/recurring', authenticate, validate(recurringBookingSchema), async 
 router.get('/stats', authenticate, async (req: AuthRequest, res: Response, next) => {
   try {
     const salonId = req.user!.salonId;
-    const today = new Date().toISOString().split('T')[0];
 
-    // Calculate start of week (Monday)
-    const now = new Date();
-    const dayOfWeek = now.getDay();
-    const mondayOffset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
-    const monday = new Date(now);
-    monday.setDate(now.getDate() + mondayOffset);
-    const weekStart = monday.toISOString().split('T')[0];
-    const sunday = new Date(monday);
-    sunday.setDate(monday.getDate() + 6);
-    const weekEnd = sunday.toISOString().split('T')[0];
+    // Alle kalenderberekeningen in de tijdzone van de salon, niet in de UTC van de server
+    const todayStr = today();
+    const week = weekRange(todayStr);
+    const month = monthRange(todayStr);
 
-    // Calculate start of month
-    const monthStart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
-    const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-    const monthEnd = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${lastDay}`;
-
-    const [todayCount, weekCount, monthBookings, totalCustomers] = await Promise.all([
-      prisma.booking.count({
-        where: { salonId, date: today, status: { not: 'cancelled' } },
-      }),
-      prisma.booking.count({
-        where: { salonId, date: { gte: weekStart, lte: weekEnd }, status: { not: 'cancelled' } },
+    const [todayBookings, weekBookings, monthBookings, totalCustomers, employees] = await Promise.all([
+      prisma.booking.findMany({
+        where: { salonId, date: todayStr, status: { not: 'cancelled' } },
+        select: { employeeId: true },
       }),
       prisma.booking.findMany({
-        where: { salonId, date: { gte: monthStart, lte: monthEnd }, status: { in: ['confirmed', 'completed'] } },
+        where: { salonId, date: { gte: week.start, lte: week.end }, status: { not: 'cancelled' } },
+        select: { employeeId: true },
+      }),
+      prisma.booking.findMany({
+        where: {
+          salonId,
+          date: { gte: month.start, lte: month.end },
+          status: { in: ['confirmed', 'completed'] },
+        },
         include: { service: true },
       }),
       prisma.customer.count({ where: { salonId } }),
+      prisma.employee.findMany({
+        where: { salonId, isActive: true },
+        select: { id: true, name: true },
+        orderBy: { name: 'asc' },
+      }),
     ]);
 
     // Omzet op basis van de prijs van de betrokken medewerker, niet de basisprijs
     const overrides = await loadOverrideMap(salonId);
-    const monthRevenue = monthBookings.reduce((sum: number, b) => sum + bookingPriceFrom(b, overrides), 0);
+    const priceOf = (b: typeof monthBookings[number]) => bookingPriceFrom(b, overrides);
+    const monthRevenue = monthBookings.reduce((sum: number, b) => sum + priceOf(b), 0);
+
+    // Deze maand valt uiteen in wat al geweest is en wat nog in de agenda staat.
+    // Zonder die splitsing lijkt de omzet te hoog voor wie denkt aan "tot nu toe verdiend".
+    const realized = monthBookings.filter((b) => b.date <= todayStr);
+    const upcoming = monthBookings.filter((b) => b.date > todayStr);
+
+    // Per medewerker tellen, zodat te zien is wie wat op de agenda heeft staan
+    const countBy = (rows: Array<{ employeeId: string }>, employeeId: string) =>
+      rows.filter((r) => r.employeeId === employeeId).length;
+
+    const perEmployee = employees.map((e: { id: string; name: string }) => ({
+      employeeId: e.id,
+      name: e.name,
+      todayCount: countBy(todayBookings, e.id),
+      weekCount: countBy(weekBookings, e.id),
+      monthRevenue: monthBookings
+        .filter((b) => b.employeeId === e.id)
+        .reduce((sum: number, b) => sum + priceOf(b), 0),
+    }));
 
     res.json({
       success: true,
-      data: { todayCount, weekCount, monthRevenue, totalCustomers },
+      data: {
+        todayCount: todayBookings.length,
+        weekCount: weekBookings.length,
+        monthRevenue,
+        totalCustomers,
+        // Context zodat op het dashboard te zien is welke periode geteld is
+        date: todayStr,
+        weekNumber: isoWeekNumber(todayStr),
+        weekStart: week.start,
+        weekEnd: week.end,
+        monthLabel: monthLabel(todayStr),
+        monthRevenueRealized: realized.reduce((sum: number, b) => sum + priceOf(b), 0),
+        monthRevenueUpcoming: upcoming.reduce((sum: number, b) => sum + priceOf(b), 0),
+        monthBookingCount: monthBookings.length,
+        perEmployee,
+      },
     });
   } catch (err) {
     next(err);

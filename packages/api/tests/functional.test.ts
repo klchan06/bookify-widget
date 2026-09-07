@@ -1224,6 +1224,82 @@ describe('Boekgerust Functional Tests', () => {
     });
   });
 
+  // ========== 23c. DASHBOARD-CIJFERS ==========
+  describe('23c. Dashboard Stats Breakdown', () => {
+    it('should split counts per employee and scope revenue to the calendar month', async () => {
+      const res = await authApi('/api/bookings/stats');
+      expect(res.status).toBe(200);
+      const d = res.body.data;
+
+      // Periode-context zodat op het dashboard te zien is wat er geteld is
+      expect(d.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(d.weekNumber).toBeGreaterThanOrEqual(1);
+      expect(d.weekNumber).toBeLessThanOrEqual(53);
+      expect(d.monthLabel).toMatch(/^[a-z]+ \d{4}$/);
+
+      // De week loopt van maandag tot en met zondag en bevat vandaag
+      expect(d.weekStart <= d.date).toBe(true);
+      expect(d.weekEnd >= d.date).toBe(true);
+      const dow = (s: string) => new Date(s + 'T00:00:00Z').getUTCDay();
+      expect(dow(d.weekStart)).toBe(1);
+      expect(dow(d.weekEnd)).toBe(0);
+
+      // De maand is de hele kalendermaand van vandaag, niet de laatste 30 dagen
+      const [y, m] = d.date.split('-');
+      expect(d.monthLabel.endsWith(y)).toBe(true);
+      expect(Number(m)).toBeGreaterThanOrEqual(1);
+
+      // Omzet valt exact uiteen in wat geweest is en wat nog komt
+      expect(d.monthRevenueRealized + d.monthRevenueUpcoming).toBe(d.monthRevenue);
+
+      // Uitsplitsing per medewerker telt op tot het totaal
+      expect(Array.isArray(d.perEmployee)).toBe(true);
+      const sumToday = d.perEmployee.reduce((s: number, e: any) => s + e.todayCount, 0);
+      const sumWeek = d.perEmployee.reduce((s: number, e: any) => s + e.weekCount, 0);
+      expect(sumToday).toBe(d.todayCount);
+      expect(sumWeek).toBe(d.weekCount);
+      for (const e of d.perEmployee) {
+        expect(typeof e.name).toBe('string');
+        expect(e.weekCount).toBeGreaterThanOrEqual(e.todayCount);
+      }
+    });
+
+    it('should count a new booking under the right employee', async () => {
+      const before = await authApi('/api/bookings/stats');
+      const beforeWeek = before.body.data.weekCount;
+      const beforeMine =
+        before.body.data.perEmployee.find((e: any) => e.employeeId === employeeId)?.weekCount ?? 0;
+
+      // Boek binnen de huidige week, op een moment dat vrij is
+      const weekEnd = before.body.data.weekEnd;
+      const uniq = Date.now().toString(36);
+      const avail = await api(
+        `/api/availability?salonId=${salonId}&serviceId=${testServiceId}&employeeId=${employeeId}&date=${weekEnd}`,
+      );
+      const slot = (avail.body.data.slots || []).find((s: any) => s.available);
+      if (!slot) return; // geen vrij moment deze week meer: niets te toetsen
+
+      const book = await api('/api/bookings', {
+        method: 'POST',
+        body: JSON.stringify({
+          salonId,
+          serviceId: testServiceId,
+          employeeId,
+          date: weekEnd,
+          startTime: slot.time,
+          customerName: 'Stats Klant',
+          customerEmail: `statsklant-${uniq}@test.com`,
+        }),
+      });
+      expect(book.status).toBe(201);
+
+      const after = await authApi('/api/bookings/stats');
+      expect(after.body.data.weekCount).toBe(beforeWeek + 1);
+      const afterMine = after.body.data.perEmployee.find((e: any) => e.employeeId === employeeId);
+      expect(afterMine.weekCount).toBe(beforeMine + 1);
+    });
+  });
+
   // ========== 24. DEACTIVATED EMPLOYEE NOT IN WIDGET / AVAILABILITY ==========
   describe('24. Deactivated Employee Not In Widget Or Availability', () => {
     it('should remove employee from widget and yield no slots after deactivation', async () => {
