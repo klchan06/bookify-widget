@@ -48,6 +48,12 @@ export const employeesApi = {
     return res.data.data;
   },
 
+  // Alle pauzes van de salon in een keer (voor de agenda)
+  getAllBreaks: async (): Promise<EmployeeBreak[]> => {
+    const res = await apiClient.get('/employees/breaks');
+    return res.data.data;
+  },
+
   // Special days
   getSpecialDays: async (id: string): Promise<SpecialDay[]> => {
     const res = await apiClient.get(`/employees/${id}/special-days`);

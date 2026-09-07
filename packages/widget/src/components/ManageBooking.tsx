@@ -13,6 +13,8 @@ interface BookingData {
   startTime: string;
   endTime: string;
   status: string;
+  price?: number | null;
+  duration?: number | null;
   service: { id: string; name: string; duration: number; price: number; currency: string };
   employee: { id: string; name: string };
   salon: { id: string; name: string; address?: string; city?: string; phone?: string; email?: string };
@@ -293,7 +295,8 @@ function BookingDetailsCard({ booking }: { booking: BookingData }) {
       {booking.salon.address && (
         <DetailRow label="Locatie" value={`${booking.salon.address}${booking.salon.city ? ', ' + booking.salon.city : ''}`} />
       )}
-      <DetailRow label="Prijs" value={formatPrice(booking.service.price, booking.service.currency)} isLast />
+      {/* Prijs van de gekozen medewerker, niet de basisprijs van de dienst */}
+      <DetailRow label="Prijs" value={formatPrice(booking.price ?? booking.service.price, booking.service.currency)} isLast />
     </div>
   );
 }

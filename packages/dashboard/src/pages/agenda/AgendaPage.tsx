@@ -6,7 +6,7 @@ import { Button } from '../../components/Button';
 import { Select } from '../../components/Select';
 import { LoadingSpinner } from '../../components/LoadingScreen';
 import { useBookings } from '../../hooks/useBookings';
-import { useEmployees } from '../../hooks/useEmployees';
+import { useEmployees, useAllBreaks } from '../../hooks/useEmployees';
 import { DayView } from './DayView';
 import { WeekView } from './WeekView';
 import { MonthView } from './MonthView';
@@ -115,6 +115,18 @@ export function AgendaPage() {
   const [newBookingDefaults, setNewBookingDefaults] = useState<{ date?: string; startTime?: string; employeeId?: string }>({});
 
   const { data: employees } = useEmployees();
+  const { data: allBreaks } = useAllBreaks();
+
+  // Pauzes volgen het medewerkerfilter van de agenda
+  const visibleBreaks = useMemo(
+    () => (allBreaks || []).filter((b) => !selectedEmployeeId || b.employeeId === selectedEmployeeId),
+    [allBreaks, selectedEmployeeId]
+  );
+
+  const employeeNames = useMemo(
+    () => Object.fromEntries((employees || []).map((e) => [e.id, e.name])),
+    [employees]
+  );
 
   // Calculate date range based on view
   const dateRange = useMemo(() => {
@@ -235,6 +247,7 @@ export function AgendaPage() {
             date={currentDate}
             bookings={bookings || []}
             employees={selectedEmployeeId ? (employees || []).filter((e) => e.id === selectedEmployeeId) : employees || []}
+            breaks={visibleBreaks}
             employeeIds={employeeIds}
             onSlotClick={handleSlotClick}
             onBookingClick={handleBookingClick}
@@ -246,6 +259,7 @@ export function AgendaPage() {
             date={currentDate}
             bookings={bookings || []}
             employees={selectedEmployeeId ? (employees || []).filter((e) => e.id === selectedEmployeeId) : []}
+            breaks={visibleBreaks}
             employeeIds={employeeIds}
             onSlotClick={handleSlotClick}
             onBookingClick={handleBookingClick}
@@ -258,6 +272,8 @@ export function AgendaPage() {
             bookings={bookings || []}
             days={4}
             startFromDate
+            breaks={visibleBreaks}
+            employeeNames={employeeNames}
             employeeIds={employeeIds}
             onSlotClick={handleSlotClick}
             onBookingClick={handleBookingClick}
@@ -269,6 +285,8 @@ export function AgendaPage() {
             date={currentDate}
             bookings={bookings || []}
             days={7}
+            breaks={visibleBreaks}
+            employeeNames={employeeNames}
             employeeIds={employeeIds}
             onSlotClick={handleSlotClick}
             onBookingClick={handleBookingClick}
@@ -280,6 +298,8 @@ export function AgendaPage() {
             date={currentDate}
             bookings={bookings || []}
             days={5}
+            breaks={visibleBreaks}
+            employeeNames={employeeNames}
             employeeIds={employeeIds}
             onSlotClick={handleSlotClick}
             onBookingClick={handleBookingClick}
@@ -291,6 +311,8 @@ export function AgendaPage() {
             date={currentDate}
             bookings={bookings || []}
             days={6}
+            breaks={visibleBreaks}
+            employeeNames={employeeNames}
             employeeIds={employeeIds}
             onSlotClick={handleSlotClick}
             onBookingClick={handleBookingClick}

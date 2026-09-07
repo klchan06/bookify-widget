@@ -12,6 +12,7 @@ import {
 } from '../services/email.service.js';
 import { syncBookingToGoogle } from '../services/calendar.service.js';
 import { verifyManageToken } from '../utils/manageToken.js';
+import { resolvePricing, pricingForBooking, bookingPriceFrom, loadOverrideMap } from '../utils/pricing.js';
 import crypto from 'crypto';
 
 const router = Router();
@@ -154,10 +155,9 @@ async function buildEmailData(bookingId: string) {
     include: { employee: true, service: true, customer: true, salon: true },
   });
   if (!booking) return null;
-  // Per-medewerker prijs/duur (override) indien ingesteld, anders de basis-dienst
-  const empService = await prisma.employeeService.findUnique({
-    where: { employeeId_serviceId: { employeeId: booking.employeeId, serviceId: booking.serviceId } },
-  });
+  // Prijs/duur zoals vastgelegd bij het boeken (per medewerker); alleen oude boekingen
+  // vallen terug op de override en daarna op de basisprijs van de dienst.
+  const pricing = await pricingForBooking(booking);
   return {
     bookingId: booking.id,
     customerName: booking.customer.name,
@@ -171,11 +171,11 @@ async function buildEmailData(bookingId: string) {
     salonLogo: booking.salon.logoUrl,
     employeeName: booking.employee.name,
     serviceName: booking.service.name,
-    serviceDuration: empService?.duration ?? booking.service.duration,
+    serviceDuration: pricing.duration,
     date: booking.date,
     startTime: booking.startTime,
     endTime: booking.endTime,
-    price: empService?.price ?? booking.service.price,
+    price: pricing.price,
     currency: booking.service.currency,
   };
 }
@@ -212,12 +212,9 @@ router.post('/', validate(createBookingSchema), async (req: Request, res: Respon
       }
     }
 
-    // Calculate end time (gebruik de duur van deze medewerker indien afwijkend)
-    const empServiceForDuration = await prisma.employeeService.findUnique({
-      where: { employeeId_serviceId: { employeeId, serviceId } },
-    });
-    const effectiveDuration = empServiceForDuration?.duration ?? service.duration;
-    const endTime = minutesToTime(timeToMinutes(startTime) + effectiveDuration);
+    // Prijs + duur van DEZE medewerker vastleggen op de boeking
+    const pricing = await resolvePricing(employeeId, serviceId, service);
+    const endTime = minutesToTime(timeToMinutes(startTime) + pricing.duration);
 
     // Vind of maak de klant aan - kogelvrij tegen dubbele klikken, hoofdletters en races
     const customer = await findOrCreateCustomer(salonId, {
@@ -236,6 +233,8 @@ router.post('/', validate(createBookingSchema), async (req: Request, res: Respon
         date,
         startTime,
         endTime,
+        price: pricing.price,
+        duration: pricing.duration,
         notes,
         privateNotes,
         status: 'confirmed',
@@ -328,10 +327,8 @@ router.post('/recurring', authenticate, validate(recurringBookingSchema), async 
     }
 
     const recurringGroupId = crypto.randomUUID();
-    const empServiceRec = employeeId
-      ? await prisma.employeeService.findUnique({ where: { employeeId_serviceId: { employeeId, serviceId } } })
-      : null;
-    const endTime = minutesToTime(timeToMinutes(startTime) + (empServiceRec?.duration ?? service.duration));
+    const pricing = await resolvePricing(employeeId, serviceId, service);
+    const endTime = minutesToTime(timeToMinutes(startTime) + pricing.duration);
     const createdBookings = [];
 
     for (const bookingDate of dates) {
@@ -349,6 +346,8 @@ router.post('/recurring', authenticate, validate(recurringBookingSchema), async 
           date: bookingDate,
           startTime,
           endTime,
+          price: pricing.price,
+          duration: pricing.duration,
           notes,
           privateNotes,
           status: 'confirmed',
@@ -426,7 +425,9 @@ router.get('/stats', authenticate, async (req: AuthRequest, res: Response, next)
       prisma.customer.count({ where: { salonId } }),
     ]);
 
-    const monthRevenue = monthBookings.reduce((sum: number, b: { service: { price: number } }) => sum + b.service.price, 0);
+    // Omzet op basis van de prijs van de betrokken medewerker, niet de basisprijs
+    const overrides = await loadOverrideMap(salonId);
+    const monthRevenue = monthBookings.reduce((sum: number, b) => sum + bookingPriceFrom(b, overrides), 0);
 
     res.json({
       success: true,
@@ -619,10 +620,9 @@ router.post('/manage/:token/reschedule', async (req: Request, res: Response, nex
       return;
     }
 
-    const empSvcResched = await prisma.employeeService.findUnique({
-      where: { employeeId_serviceId: { employeeId: existing.employeeId, serviceId: existing.serviceId } },
-    });
-    const endTime = minutesToTime(timeToMinutes(startTime) + (empSvcResched?.duration ?? existing.service.duration));
+    // Zelfde medewerker en dienst: prijs/duur van de boeking blijven ongewijzigd
+    const reschedPricing = await pricingForBooking(existing);
+    const endTime = minutesToTime(timeToMinutes(startTime) + reschedPricing.duration);
 
     const booking = await prisma.booking.update({
       where: { id: bookingId },
@@ -675,13 +675,21 @@ router.put('/:id', authenticate, validate(updateBookingSchema), async (req: Auth
     const updateData: Record<string, unknown> = {};
     const effEmpId = req.body.employeeId || existing.employeeId;
 
+    // Andere medewerker = andere prijs/duur: opnieuw vastleggen, anders die van de boeking houden
+    const empChanged = !!req.body.employeeId && req.body.employeeId !== existing.employeeId;
+    const pricing = empChanged
+      ? await resolvePricing(effEmpId, existing.serviceId, existing.service)
+      : await pricingForBooking(existing);
+    if (empChanged) {
+      updateData.price = pricing.price;
+      updateData.duration = pricing.duration;
+    }
+
     if (req.body.date) updateData.date = req.body.date;
-    if (req.body.startTime) {
-      updateData.startTime = req.body.startTime;
-      const empSvcPut = await prisma.employeeService.findUnique({
-        where: { employeeId_serviceId: { employeeId: effEmpId, serviceId: existing.serviceId } },
-      });
-      updateData.endTime = minutesToTime(timeToMinutes(req.body.startTime) + (empSvcPut?.duration ?? existing.service.duration));
+    if (req.body.startTime || empChanged) {
+      const newStart = req.body.startTime || existing.startTime;
+      updateData.startTime = newStart;
+      updateData.endTime = minutesToTime(timeToMinutes(newStart) + pricing.duration);
     }
     if (req.body.employeeId) updateData.employeeId = req.body.employeeId;
     if (req.body.notes !== undefined) updateData.notes = req.body.notes;
@@ -785,7 +793,8 @@ router.put('/:id/status', authenticate, async (req: AuthRequest, res: Response, 
         where: { customerId: booking.customerId, status: 'completed' },
         include: { service: true },
       });
-      const totalSpent = completedBookings.reduce((sum: number, b: { service: { price: number } }) => sum + b.service.price, 0);
+      const spentOverrides = await loadOverrideMap(booking.salonId);
+      const totalSpent = completedBookings.reduce((sum: number, b) => sum + bookingPriceFrom(b, spentOverrides), 0);
       await prisma.customer.update({
         where: { id: booking.customerId },
         data: { totalSpent, lastVisit: new Date() },
@@ -830,7 +839,8 @@ router.patch('/:id/status', authenticate, async (req: AuthRequest, res: Response
         where: { customerId: booking.customerId, status: 'completed' },
         include: { service: true },
       });
-      const totalSpent = completedBookings.reduce((sum: number, b: { service: { price: number } }) => sum + b.service.price, 0);
+      const spentOverrides = await loadOverrideMap(booking.salonId);
+      const totalSpent = completedBookings.reduce((sum: number, b) => sum + bookingPriceFrom(b, spentOverrides), 0);
       await prisma.customer.update({
         where: { id: booking.customerId },
         data: { totalSpent, lastVisit: new Date() },

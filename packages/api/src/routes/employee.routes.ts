@@ -25,13 +25,53 @@ const workingHoursSchema = z.array(
   }),
 );
 
-const breakSchema = z.array(
-  z.object({
-    dayOfWeek: z.number().int().min(0).max(6),
-    startTime: z.string().regex(/^\d{2}:\d{2}$/),
-    endTime: z.string().regex(/^\d{2}:\d{2}$/),
-  }),
-);
+// Pauzes: meerdere per dag toegestaan, zolang ze elkaar niet overlappen.
+const breakSchema = z
+  .array(
+    z.object({
+      dayOfWeek: z.number().int().min(0).max(6),
+      startTime: z.string().regex(/^\d{2}:\d{2}$/),
+      endTime: z.string().regex(/^\d{2}:\d{2}$/),
+      label: z.string().max(40).optional().nullable(),
+    }),
+  )
+  .superRefine((breaks, ctx) => {
+    const toMin = (t: string) => {
+      const [h, m] = t.split(':').map(Number);
+      return h * 60 + m;
+    };
+
+    breaks.forEach((b, i) => {
+      if (toMin(b.endTime) <= toMin(b.startTime)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [i, 'endTime'],
+          message: 'Eindtijd moet na de starttijd liggen',
+        });
+      }
+    });
+
+    // Overlap binnen dezelfde dag afwijzen - anders staan er twee pauzes over elkaar
+    // en is niet te zien welk blok de agenda nu echt blokkeert.
+    const perDay = new Map<number, Array<{ i: number; start: number; end: number }>>();
+    breaks.forEach((b, i) => {
+      const list = perDay.get(b.dayOfWeek) || [];
+      list.push({ i, start: toMin(b.startTime), end: toMin(b.endTime) });
+      perDay.set(b.dayOfWeek, list);
+    });
+    for (const list of perDay.values()) {
+      const sorted = [...list].sort((a, b) => a.start - b.start);
+      for (let k = 1; k < sorted.length; k++) {
+        if (sorted[k].start < sorted[k - 1].end) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [sorted[k].i, 'startTime'],
+            message: 'Deze pauze overlapt met een andere pauze op dezelfde dag',
+          });
+        }
+      }
+    }
+  });
 
 const specialDaySchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -69,6 +109,27 @@ router.get('/', optionalAuth, async (req, res: Response, next) => {
     });
 
     res.json({ success: true, data: employees });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/employees/breaks?salonId=... - alle pauzes van de salon in een keer,
+// zodat de agenda ze in een enkele call kan tekenen. Moet VOOR /:id staan.
+router.get('/breaks', optionalAuth, async (req, res: Response, next) => {
+  try {
+    const salonId = (req.query.salonId as string) || (req as AuthRequest).user?.salonId;
+    if (!salonId) {
+      res.status(400).json({ success: false, error: 'salonId is verplicht' });
+      return;
+    }
+
+    const breaks = await prisma.employeeBreak.findMany({
+      where: { employee: { salonId } },
+      orderBy: [{ dayOfWeek: 'asc' }, { startTime: 'asc' }],
+    });
+
+    res.json({ success: true, data: breaks });
   } catch (err) {
     next(err);
   }
@@ -248,12 +309,12 @@ router.put('/:id/working-hours', authenticate, (req, _res, next) => {
   }
 });
 
-// GET /api/employees/:id/breaks
+// GET /api/employees/:id/breaks - meerdere pauzes per dag, op tijd gesorteerd
 router.get('/:id/breaks', async (req, res: Response, next) => {
   try {
     const breaks = await prisma.employeeBreak.findMany({
       where: { employeeId: req.params.id },
-      orderBy: { dayOfWeek: 'asc' },
+      orderBy: [{ dayOfWeek: 'asc' }, { startTime: 'asc' }],
     });
     res.json({ success: true, data: breaks });
   } catch (err) {
@@ -261,23 +322,67 @@ router.get('/:id/breaks', async (req, res: Response, next) => {
   }
 });
 
-// PUT /api/employees/:id/breaks
+// PUT /api/employees/:id/breaks - vervangt alle pauzes van deze medewerker
 router.put('/:id/breaks', authenticate, (req, _res, next) => {
   if (!Array.isArray(req.body) && req.body.breaks) req.body = req.body.breaks;
   next();
 }, validate(breakSchema), async (req: AuthRequest, res: Response, next) => {
   try {
     const employeeId = req.params.id;
-    const breaks: Array<{ dayOfWeek: number; startTime: string; endTime: string }> = Array.isArray(req.body) ? req.body : req.body.breaks;
 
-    await prisma.employeeBreak.deleteMany({ where: { employeeId } });
-    await prisma.employeeBreak.createMany({
-      data: breaks.map((b) => ({ ...b, employeeId })),
+    // Alleen pauzes van een medewerker uit de eigen salon aanpassen
+    const employee = await prisma.employee.findFirst({
+      where: { id: employeeId, salonId: req.user!.salonId },
     });
+    if (!employee) {
+      res.status(404).json({ success: false, error: 'Medewerker niet gevonden' });
+      return;
+    }
+
+    const breaks: Array<{ dayOfWeek: number; startTime: string; endTime: string; label?: string | null }> =
+      Array.isArray(req.body) ? req.body : req.body.breaks;
+
+    // Pauzes moeten binnen de werkuren van die dag vallen, anders blokkeren ze niets
+    // en ziet de medewerker een pauze staan die in de praktijk niets doet.
+    const workingHours = await prisma.workingHours.findMany({ where: { employeeId } });
+    const toMin = (t: string) => {
+      const [h, m] = t.split(':').map(Number);
+      return h * 60 + m;
+    };
+    for (const b of breaks) {
+      const wh = workingHours.find((w: { dayOfWeek: number }) => w.dayOfWeek === b.dayOfWeek);
+      if (!wh || !wh.isWorking) {
+        res.status(400).json({
+          success: false,
+          error: `Er is een pauze ingesteld op een dag waarop ${employee.name} niet werkt. Zet eerst de werkuren goed.`,
+        });
+        return;
+      }
+      if (toMin(b.startTime) < toMin(wh.startTime) || toMin(b.endTime) > toMin(wh.endTime)) {
+        res.status(400).json({
+          success: false,
+          error: `Pauze ${b.startTime}-${b.endTime} valt buiten de werkuren (${wh.startTime}-${wh.endTime}).`,
+        });
+        return;
+      }
+    }
+
+    await prisma.$transaction([
+      prisma.employeeBreak.deleteMany({ where: { employeeId } }),
+      prisma.employeeBreak.createMany({
+        data: breaks.map((b) => ({
+          employeeId,
+          dayOfWeek: b.dayOfWeek,
+          startTime: b.startTime,
+          endTime: b.endTime,
+          label: b.label?.trim() || null,
+        })),
+      }),
+    ]);
 
     const result = await prisma.employeeBreak.findMany({
       where: { employeeId },
-      orderBy: { dayOfWeek: 'asc' },
+      orderBy: [{ dayOfWeek: 'asc' }, { startTime: 'asc' }],
     });
 
     res.json({ success: true, data: result });

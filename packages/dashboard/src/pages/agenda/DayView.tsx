@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { format } from 'date-fns';
-import type { Booking, Employee } from '@bookify/shared';
+import type { Booking, Employee, EmployeeBreak } from '@bookify/shared';
 import { BOOKING_STATUSES } from '@bookify/shared';
 import { getEmployeeColor } from '../../utils/employeeColor';
 
@@ -8,6 +8,8 @@ interface DayViewProps {
   date: Date;
   bookings: Booking[];
   employees: Employee[];
+  /** Vaste pauzes van alle medewerkers; getoond als geblokkeerd blok */
+  breaks?: EmployeeBreak[];
   /** Volledige, geordende medewerkerlijst — voor stabiele, unieke kleuren */
   employeeIds?: string[];
   onSlotClick: (date: string, time: string, employeeId?: string) => void;
@@ -31,9 +33,10 @@ function useIsMobile() {
   return isMobile;
 }
 
-export function DayView({ date, bookings, employees, employeeIds, onSlotClick, onBookingClick }: DayViewProps) {
+export function DayView({ date, bookings, employees, breaks = [], employeeIds, onSlotClick, onBookingClick }: DayViewProps) {
   const dateStr = format(date, 'yyyy-MM-dd');
   const dayBookings = bookings.filter((b) => b.date === dateStr);
+  const dayBreaks = breaks.filter((b) => b.dayOfWeek === date.getDay());
   const showEmployees = employees.length > 0;
   const cols = showEmployees ? employees : [{ id: 'all', name: 'Alle' }];
   const SLOT_HEIGHT = 60; // px per hour
@@ -53,6 +56,11 @@ export function DayView({ date, bookings, employees, employeeIds, onSlotClick, o
     return dayBookings.filter((b) => b.employeeId === colId);
   };
 
+  const getBreaksForColumn = (colId: string) => {
+    if (colId === 'all') return dayBreaks;
+    return dayBreaks.filter((b) => b.employeeId === colId);
+  };
+
   // Mobile: card-based list view with employee tabs
   if (isMobile) {
     const mobileBookings = showEmployees && employees.length > 1
@@ -60,6 +68,15 @@ export function DayView({ date, bookings, employees, employeeIds, onSlotClick, o
       : dayBookings;
 
     const sortedBookings = [...mobileBookings].sort((a, b) => a.startTime.localeCompare(b.startTime));
+
+    // Pauzes tussen de afspraken door, op tijd gesorteerd
+    const mobileBreaks = showEmployees && employees.length > 1
+      ? getBreaksForColumn(activeEmployeeId)
+      : dayBreaks;
+    const timeline = [
+      ...sortedBookings.map((b) => ({ kind: 'booking' as const, at: b.startTime, booking: b })),
+      ...mobileBreaks.map((b) => ({ kind: 'break' as const, at: b.startTime, br: b })),
+    ].sort((a, b) => a.at.localeCompare(b.at));
 
     return (
       <div>
@@ -86,12 +103,30 @@ export function DayView({ date, bookings, employees, employeeIds, onSlotClick, o
 
         {/* Booking cards */}
         <div className="divide-y divide-gray-100">
-          {sortedBookings.length === 0 ? (
+          {timeline.length === 0 ? (
             <div className="py-8 text-center text-sm text-gray-500">
               Geen afspraken
             </div>
           ) : (
-            sortedBookings.map((booking) => {
+            timeline.map((item) => {
+              if (item.kind === 'break') {
+                const br = item.br;
+                return (
+                  <div
+                    key={`break-${br.id}`}
+                    className="flex items-center gap-3 p-3 bg-amber-50"
+                  >
+                    <div className="w-1.5 self-stretch rounded-full flex-shrink-0 bg-amber-300" />
+                    <div className="flex-1 min-w-0">
+                      <span className="text-sm font-semibold text-amber-900 font-mono">
+                        {br.startTime} - {br.endTime}
+                      </span>
+                      <p className="text-xs text-amber-700">{br.label || 'Pauze'}</p>
+                    </div>
+                  </div>
+                );
+              }
+              const booking = item.booking;
               const employeeColor = getEmployeeColor(booking.employeeId, employeeIds);
               const statusColor = BOOKING_STATUSES[booking.status]?.color || '#3b82f6';
               return (
@@ -179,6 +214,7 @@ export function DayView({ date, bookings, employees, employeeIds, onSlotClick, o
         {/* Columns */}
         {cols.map((col) => {
           const colBookings = getBookingsForColumn(col.id);
+          const colBreaks = getBreaksForColumn(col.id);
           return (
             <div key={col.id} className="relative border-l border-gray-200">
               {/* Hour rows (clickable) */}
@@ -207,6 +243,32 @@ export function DayView({ date, bookings, employees, employeeIds, onSlotClick, o
                   >
                     {/* Half-hour line */}
                     <div className="h-1/2 border-b border-gray-50" />
+                  </div>
+                );
+              })}
+
+              {/* Pauzeblokken - onder de afspraken, niet klikbaar */}
+              {colBreaks.map((br) => {
+                const startMinutes = timeToMinutes(br.startTime) - START_HOUR * 60;
+                const endMinutes = timeToMinutes(br.endTime) - START_HOUR * 60;
+                const top = (startMinutes / 60) * SLOT_HEIGHT;
+                const height = ((endMinutes - startMinutes) / 60) * SLOT_HEIGHT;
+
+                return (
+                  <div
+                    key={br.id}
+                    className="absolute left-0 right-0 border-y border-amber-200 px-2 py-0.5 overflow-hidden pointer-events-none z-[5]"
+                    style={{
+                      top: `${top}px`,
+                      height: `${Math.max(height, 14)}px`,
+                      background:
+                        'repeating-linear-gradient(45deg, #fef3c7, #fef3c7 6px, #fde68a 6px, #fde68a 12px)',
+                    }}
+                    title={`${br.label || 'Pauze'} ${br.startTime} - ${br.endTime}`}
+                  >
+                    <span className="text-[11px] font-medium text-amber-900 truncate block">
+                      {br.label || 'Pauze'}
+                    </span>
                   </div>
                 );
               })}

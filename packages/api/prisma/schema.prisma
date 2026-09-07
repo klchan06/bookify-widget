@@ -106,11 +106,13 @@ model WorkingHours {
 }
 
 model EmployeeBreak {
-  id         String @id @default(uuid())
+  id         String  @id @default(uuid())
   employeeId String
   dayOfWeek  Int
   startTime  String
   endTime    String
+  // Optionele naam ("Lunch", "Koffie") - handig als er meerdere pauzes op een dag zijn
+  label      String?
 
   employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
 
@@ -174,6 +176,12 @@ model Booking {
   startTime    String
   endTime      String
   status       BookingStatus @default(pending)
+  // Prijs (in centen) en duur (minuten) zoals ze golden bij het boeken, voor DEZE medewerker.
+  // Vastgelegd op de boeking zodat bevestigings-/herinneringsmails nooit de prijs van een
+  // andere medewerker of een latere prijswijziging tonen. null = oude boeking, val terug op
+  // EmployeeService-override en daarna Service.
+  price        Int?
+  duration     Int?
   notes        String?
   cancelReason String?
   createdAt    DateTime      @default(now())

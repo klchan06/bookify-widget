@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import type { Service, Employee, Booking } from '@bookify/shared';
 import { formatPrice, formatDuration } from '@bookify/shared';
 import { t, type Locale } from '../i18n';
@@ -42,7 +42,33 @@ export const Confirmation: React.FC<ConfirmationProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [booking, setBooking] = useState<Booking | null>(null);
 
-  const endTime = addMinutesToTime(time, service.duration);
+  // Bij "geen voorkeur" is de medewerker pas bij het kiezen van het tijdslot bekend.
+  // Haal de dienst dan opnieuw op voor DIE medewerker, zodat het overzicht dezelfde
+  // prijs en duur toont als de bevestigingsmail.
+  const [resolvedService, setResolvedService] = useState<Service | null>(null);
+  useEffect(() => {
+    if (employee || !employeeId) {
+      setResolvedService(null);
+      return;
+    }
+    let cancelled = false;
+    apiClient
+      .getServices(salonId, employeeId)
+      .then((services) => {
+        if (cancelled) return;
+        const match = services.find((s) => s.id === service.id);
+        if (match) setResolvedService(match);
+      })
+      .catch(() => {
+        /* prijs uit de vorige stap blijft staan */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [apiClient, salonId, employeeId, employee, service.id]);
+
+  const shownService = resolvedService ?? service;
+  const endTime = addMinutesToTime(time, shownService.duration);
 
   const handleConfirm = useCallback(async () => {
     setSubmitting(true);
@@ -129,7 +155,7 @@ export const Confirmation: React.FC<ConfirmationProps> = ({
         <div className="bk-summary__row">
           <span className="bk-summary__label">{t('confirm.service', locale)}</span>
           <span className="bk-summary__value">
-            {service.name} ({formatDuration(service.duration)})
+            {shownService.name} ({formatDuration(shownService.duration)})
           </span>
         </div>
         {employee && (
@@ -149,7 +175,7 @@ export const Confirmation: React.FC<ConfirmationProps> = ({
         <div className="bk-summary__row">
           <span className="bk-summary__label">{t('confirm.price', locale)}</span>
           <span className="bk-summary__value">
-            {formatPrice(service.price, service.currency)}
+            {formatPrice(shownService.price, shownService.currency)}
           </span>
         </div>
         <div className="bk-summary__row">

@@ -1,6 +1,7 @@
 import cron from 'node-cron';
 import { prisma } from '../utils/prisma.js';
 import { sendBookingReminder } from './email.service.js';
+import { pricingForBooking } from '../utils/pricing.js';
 
 export function startReminderCron(): void {
   // Run every hour at minute 0
@@ -40,6 +41,8 @@ export function startReminderCron(): void {
         });
 
         for (const booking of bookings) {
+          // Prijs/duur van de medewerker van DEZE afspraak, niet de basisprijs
+          const pricing = await pricingForBooking(booking);
           await sendBookingReminder({
             bookingId: booking.id,
             customerName: booking.customer.name,
@@ -52,11 +55,11 @@ export function startReminderCron(): void {
             salonPhone: booking.salon.phone,
             employeeName: booking.employee.name,
             serviceName: booking.service.name,
-            serviceDuration: booking.service.duration,
+            serviceDuration: pricing.duration,
             date: booking.date,
             startTime: booking.startTime,
             endTime: booking.endTime,
-            price: booking.service.price,
+            price: pricing.price,
             currency: booking.service.currency,
           });
         }

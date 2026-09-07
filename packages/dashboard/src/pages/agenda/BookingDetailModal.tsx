@@ -82,7 +82,9 @@ export function BookingDetailModal({ isOpen, onClose, booking }: BookingDetailMo
               <div>
                 <p className="text-sm font-medium text-gray-900">{booking.service.name}</p>
                 <p className="text-sm text-gray-500">
-                  {booking.service.duration} min - {formatPrice(booking.service.price)}
+                  {/* Prijs/duur van deze medewerker, niet de basisprijs van de dienst */}
+                  {booking.duration ?? booking.service.duration} min -{' '}
+                  {formatPrice(booking.price ?? booking.service.price)}
                 </p>
               </div>
             </div>

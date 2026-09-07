@@ -1,6 +1,7 @@
 import { Router, Response } from 'express';
 import { prisma } from '../utils/prisma.js';
 import { authenticate, AuthRequest } from '../middleware/auth.js';
+import { bookingPriceFrom, loadOverrideMap } from '../utils/pricing.js';
 
 const router = Router();
 
@@ -322,7 +323,8 @@ router.post('/merge', authenticate, async (req: AuthRequest, res: Response, next
       where: { customerId: keepId, status: { in: ['confirmed', 'completed'] } },
       include: { service: true },
     });
-    const totalSpent = totalSpentResult.reduce((sum: number, b: { service: { price: number } }) => sum + b.service.price, 0);
+    const mergeOverrides = await loadOverrideMap(salonId);
+    const totalSpent = totalSpentResult.reduce((sum: number, b) => sum + bookingPriceFrom(b, mergeOverrides), 0);
 
     await prisma.customer.update({
       where: { id: keepId },

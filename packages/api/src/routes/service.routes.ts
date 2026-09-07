@@ -129,12 +129,30 @@ router.put('/:id', authenticate, validate(serviceSchema.partial()), async (req: 
       return;
     }
 
-    // Update employee assignments if provided
+    // Koppelingen bijwerken: ALLEEN toevoegen/verwijderen wat echt verandert.
+    // Alles wissen en opnieuw aanmaken zou de prijs/duur per medewerker weggooien,
+    // waardoor iedereen terugvalt op de basisprijs (= de prijs van een andere kapper).
     if (employeeIds) {
-      await prisma.employeeService.deleteMany({ where: { serviceId: req.params.id } });
-      await prisma.employeeService.createMany({
-        data: employeeIds.map((eid: string) => ({ employeeId: eid, serviceId: req.params.id })),
+      const wanted: string[] = employeeIds;
+      const current = await prisma.employeeService.findMany({
+        where: { serviceId: req.params.id },
+        select: { employeeId: true },
       });
+      const currentIds = current.map((c: { employeeId: string }) => c.employeeId);
+      const toRemove = currentIds.filter((id: string) => !wanted.includes(id));
+      const toAdd = wanted.filter((id) => !currentIds.includes(id));
+
+      if (toRemove.length > 0) {
+        await prisma.employeeService.deleteMany({
+          where: { serviceId: req.params.id, employeeId: { in: toRemove } },
+        });
+      }
+      if (toAdd.length > 0) {
+        await prisma.employeeService.createMany({
+          data: toAdd.map((eid: string) => ({ employeeId: eid, serviceId: req.params.id })),
+          skipDuplicates: true,
+        });
+      }
     }
 
     const service = await prisma.service.update({

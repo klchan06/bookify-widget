@@ -28,7 +28,7 @@ function formatICalDate(date: Date): string {
   return `${date.getUTCFullYear()}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}T${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}Z`;
 }
 
-function generateICal(salon: any, bookings: any[]): string {
+function generateICal(salon: any, bookings: any[], breaks: any[] = []): string {
   const lines: string[] = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
@@ -104,6 +104,35 @@ function generateICal(salon: any, bookings: any[]): string {
     lines.push('END:VEVENT');
   }
 
+  // Pauzes als wekelijks terugkerende afspraken, zodat ze ook in de telefoon-agenda
+  // staan en niemand er per ongeluk overheen plant.
+  const ICAL_DAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+  for (const br of breaks) {
+    // Eerste voorkomen: de eerstvolgende dag met dit weeknummer (vanaf vandaag)
+    const first = new Date();
+    first.setHours(0, 0, 0, 0);
+    while (first.getDay() !== br.dayOfWeek) first.setDate(first.getDate() + 1);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const dateStr = `${first.getFullYear()}${pad(first.getMonth() + 1)}${pad(first.getDate())}`;
+    const dtStart = `${dateStr}T${br.startTime.replace(':', '')}00`;
+    const dtEnd = `${dateStr}T${br.endTime.replace(':', '')}00`;
+
+    const who = br.employee?.name ? ` (${br.employee.name})` : '';
+    const summary = `${br.label || 'Pauze'}${who}`;
+
+    lines.push('BEGIN:VEVENT');
+    lines.push(`UID:break-${br.id}@boekgerust.nl`);
+    lines.push(`DTSTAMP:${now}`);
+    lines.push(`DTSTART;TZID=Europe/Amsterdam:${dtStart}`);
+    lines.push(`DTEND;TZID=Europe/Amsterdam:${dtEnd}`);
+    lines.push(`RRULE:FREQ=WEEKLY;BYDAY=${ICAL_DAYS[br.dayOfWeek]}`);
+    lines.push(`SUMMARY:${icalEscape(summary)}`);
+    lines.push(`DESCRIPTION:${icalEscape('Vaste pauze - in deze tijd kunnen klanten niet online boeken.')}`);
+    lines.push('STATUS:CONFIRMED');
+    lines.push('TRANSP:OPAQUE');
+    lines.push('END:VEVENT');
+  }
+
   lines.push('END:VCALENDAR');
   return lines.join('\r\n');
 }
@@ -159,8 +188,15 @@ router.get('/feed/:token.ics', async (req: Request, res: Response, next) => {
       orderBy: [{ date: 'asc' }, { startTime: 'asc' }],
     });
 
+    // Vaste pauzes meesturen als wekelijkse afspraken
+    const breaks = await prisma.employeeBreak.findMany({
+      where: employeeId ? { employeeId } : { employee: { salonId } },
+      include: { employee: { select: { name: true } } },
+      orderBy: [{ dayOfWeek: 'asc' }, { startTime: 'asc' }],
+    });
+
     // Generate iCal
-    const ical = generateICal(salon, bookings);
+    const ical = generateICal(salon, bookings, breaks);
 
     res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
     res.setHeader('Content-Disposition', 'inline; filename="boekgerust-calendar.ics"');

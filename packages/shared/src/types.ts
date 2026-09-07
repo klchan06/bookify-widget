@@ -64,6 +64,8 @@ export interface EmployeeBreak {
   dayOfWeek: number;
   startTime: string;
   endTime: string;
+  /** Optionele naam, bijv. "Lunch". Handig bij meerdere pauzes op een dag. */
+  label?: string | null;
 }
 
 export interface SpecialDay {
@@ -107,6 +109,9 @@ export interface Booking {
   startTime: string;      // "14:00"
   endTime: string;        // "14:30"
   status: BookingStatus;
+  /** Prijs (centen) en duur (minuten) van de medewerker, vastgelegd bij het boeken. */
+  price?: number | null;
+  duration?: number | null;
   notes?: string;
   cancelReason?: string;
   createdAt: string;

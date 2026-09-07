@@ -84,6 +84,31 @@ export function useEmployeeBreaks(employeeId: string) {
   });
 }
 
+export function useUpdateEmployeeBreaks() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, breaks }: { id: string; breaks: Partial<EmployeeBreak>[] }) =>
+      employeesApi.updateBreaks(id, breaks),
+    onSuccess: (_, { id }) => {
+      queryClient.invalidateQueries({ queryKey: ['employees', id, 'breaks'] });
+      queryClient.invalidateQueries({ queryKey: ['employees', 'breaks'] });
+      toast.success('Pauzes opgeslagen');
+    },
+    onError: (err: unknown) => {
+      const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error;
+      toast.error(msg || 'Fout bij opslaan pauzes');
+    },
+  });
+}
+
+/** Alle pauzes van de salon - gebruikt door de agenda om ze te tekenen. */
+export function useAllBreaks() {
+  return useQuery({
+    queryKey: ['employees', 'breaks'],
+    queryFn: employeesApi.getAllBreaks,
+  });
+}
+
 export function useEmployeeSpecialDays(employeeId: string) {
   return useQuery({
     queryKey: ['employees', employeeId, 'special-days'],

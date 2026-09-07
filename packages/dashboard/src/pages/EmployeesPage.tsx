@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { Plus, Pencil, Trash2, Clock, Calendar, Power, CalendarClock, Copy } from 'lucide-react';
+import { Plus, Pencil, Trash2, Clock, Calendar, Power, CalendarClock, Copy, Coffee } from 'lucide-react';
 import { DAYS_OF_WEEK } from '@bookify/shared';
 import type { Employee, EmployeeRole, WorkingHours } from '@bookify/shared';
 import { Button } from '../components/Button';
@@ -11,6 +11,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import { LoadingSpinner } from '../components/LoadingScreen';
 import { EmptyState } from '../components/EmptyState';
 import { TimePicker } from '../components/TimePicker';
+import { EmployeeBreaksModal } from '../components/EmployeeBreaksModal';
 import {
   useEmployees,
   useCreateEmployee,
@@ -109,6 +110,7 @@ export function EmployeesPage() {
 
   const [showModal, setShowModal] = useState(false);
   const [showHoursModal, setShowHoursModal] = useState(false);
+  const [showBreaksModal, setShowBreaksModal] = useState(false);
   const [showSpecialDaysModal, setShowSpecialDaysModal] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(null);
@@ -163,6 +165,11 @@ export function EmployeesPage() {
   const openHours = (emp: Employee) => {
     setSelectedEmployee(emp);
     setShowHoursModal(true);
+  };
+
+  const openBreaks = (emp: Employee) => {
+    setSelectedEmployee(emp);
+    setShowBreaksModal(true);
   };
 
   const openSpecialDays = (emp: Employee) => {
@@ -293,6 +300,9 @@ export function EmployeesPage() {
                     <Button size="sm" variant="ghost" icon={<Clock className="w-4 h-4" />} onClick={() => openHours(emp)}>
                       Werkuren
                     </Button>
+                    <Button size="sm" variant="ghost" icon={<Coffee className="w-4 h-4" />} onClick={() => openBreaks(emp)}>
+                      Pauzes
+                    </Button>
                     <Button size="sm" variant="ghost" icon={<Calendar className="w-4 h-4" />} onClick={() => openSpecialDays(emp)}>
                       Vrije dagen
                     </Button>
@@ -390,6 +400,15 @@ export function EmployeesPage() {
         <WorkingHoursModal
           isOpen={showHoursModal}
           onClose={() => { setShowHoursModal(false); setSelectedEmployee(null); }}
+          employee={selectedEmployee}
+        />
+      )}
+
+      {/* Pauzes modal */}
+      {selectedEmployee && showBreaksModal && (
+        <EmployeeBreaksModal
+          isOpen={showBreaksModal}
+          onClose={() => { setShowBreaksModal(false); setSelectedEmployee(null); }}
           employee={selectedEmployee}
         />
       )}

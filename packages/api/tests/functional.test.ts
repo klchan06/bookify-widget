@@ -330,6 +330,117 @@ describe('Boekgerust Functional Tests', () => {
     });
   });
 
+  // ========== 6b. MEERDERE PAUZES PER DAG ==========
+  describe('6b. Multiple Breaks Per Day', () => {
+    it('should block every break, expose them and reject invalid ones', async () => {
+      const workday = getNextWorkday(4);
+      const dow = new Date(workday + 'T00:00:00').getDay();
+
+      // Twee pauzes op dezelfde dag
+      const set = await authApi(`/api/employees/${employeeId}/breaks`, {
+        method: 'PUT',
+        body: JSON.stringify([
+          { dayOfWeek: dow, startTime: '10:30', endTime: '11:00', label: 'Koffie' },
+          { dayOfWeek: dow, startTime: '12:30', endTime: '13:15', label: 'Lunch' },
+        ]),
+      });
+      expect(set.status).toBe(200);
+      expect(set.body.data.length).toBe(2);
+      expect(set.body.data[0].label).toBe('Koffie');
+
+      // Geen enkel aangeboden slot mag over een pauze heen lopen.
+      // (Slots liggen op een raster van de dienstduur, dus per slot de hele
+      // afspraakduur vergelijken met beide pauzevensters.)
+      const mins = (t: string) => {
+        const [h, m] = t.split(':').map(Number);
+        return h * 60 + m;
+      };
+      const svc = await api(`/api/services?salonId=${salonId}`);
+      const svcDuration = svc.body.data.find((s: any) => s.id === testServiceId).duration;
+      const windows = [
+        [mins('10:30'), mins('11:00')],
+        [mins('12:30'), mins('13:15')],
+      ];
+
+      const avail = await api(
+        `/api/availability?salonId=${salonId}&serviceId=${testServiceId}&date=${workday}`,
+      );
+      const free: string[] = avail.body.data.slots.filter((s: any) => s.available).map((s: any) => s.time);
+      const overlapping = free.filter((t) =>
+        windows.some(([ws, we]) => mins(t) < we && mins(t) + svcDuration > ws)
+      );
+      expect(overlapping).toEqual([]);
+      // Er moet wel gewoon nog geboekt kunnen worden buiten de pauzes om
+      expect(free.length).toBeGreaterThan(0);
+
+      // Boeken midden in een pauze wordt geweigerd
+      const blocked = await api('/api/bookings', {
+        method: 'POST',
+        body: JSON.stringify({
+          salonId,
+          serviceId: testServiceId,
+          employeeId,
+          date: workday,
+          startTime: '12:45',
+          customerName: 'Pauze Klant',
+          customerEmail: `pauze-${Date.now().toString(36)}@test.com`,
+        }),
+      });
+      expect(blocked.status).toBe(400);
+
+      // Salon-brede lijst voor de agenda bevat beide pauzes
+      const all = await authApi(`/api/employees/breaks`);
+      expect(all.status).toBe(200);
+      const mine = all.body.data.filter((b: any) => b.employeeId === employeeId && b.dayOfWeek === dow);
+      expect(mine.length).toBe(2);
+
+      // De agenda-feed bevat de pauzes als wekelijkse afspraak
+      const token = Buffer.from(`${salonId}:${employeeId}`).toString('base64url');
+      const feed = await fetch(`${API}/api/calendar/feed/${token}.ics`);
+      const ics = await feed.text();
+      expect(ics).toContain('SUMMARY:Lunch');
+      expect(ics).toContain('RRULE:FREQ=WEEKLY');
+
+      // Overlappende pauzes worden geweigerd
+      const overlap = await authApi(`/api/employees/${employeeId}/breaks`, {
+        method: 'PUT',
+        body: JSON.stringify([
+          { dayOfWeek: dow, startTime: '12:00', endTime: '13:00' },
+          { dayOfWeek: dow, startTime: '12:30', endTime: '13:30' },
+        ]),
+      });
+      expect(overlap.status).toBe(400);
+
+      // Eindtijd voor starttijd wordt geweigerd
+      const backwards = await authApi(`/api/employees/${employeeId}/breaks`, {
+        method: 'PUT',
+        body: JSON.stringify([{ dayOfWeek: dow, startTime: '13:00', endTime: '12:00' }]),
+      });
+      expect(backwards.status).toBe(400);
+
+      // Pauze buiten de werkuren wordt geweigerd
+      const outside = await authApi(`/api/employees/${employeeId}/breaks`, {
+        method: 'PUT',
+        body: JSON.stringify([{ dayOfWeek: dow, startTime: '05:00', endTime: '05:30' }]),
+      });
+      expect(outside.status).toBe(400);
+
+      // Opruimen: pauzes weg, de geblokkeerde tijd is weer boekbaar
+      await authApi(`/api/employees/${employeeId}/breaks`, {
+        method: 'PUT',
+        body: JSON.stringify([]),
+      });
+      const after = await api(
+        `/api/availability?salonId=${salonId}&serviceId=${testServiceId}&date=${workday}`,
+      );
+      const freeAfter: string[] = after.body.data.slots.filter((s: any) => s.available).map((s: any) => s.time);
+      const backAgain = freeAfter.filter((t) =>
+        windows.some(([ws, we]) => mins(t) < we && mins(t) + svcDuration > ws)
+      );
+      expect(backAgain.length).toBeGreaterThan(0);
+    });
+  });
+
   // ========== 7. DOUBLE BOOKING PREVENTION ==========
   describe('7. Double Booking Prevention', () => {
     it('should prevent overlapping bookings and allow adjacent ones', async () => {
@@ -1029,6 +1140,87 @@ describe('Boekgerust Functional Tests', () => {
       const stats = await authApi('/api/bookings/stats');
       expect(stats.status).toBe(200);
       expect(stats.body.data).toHaveProperty('todayCount');
+    });
+  });
+
+  // ========== 23b. PRIJS PER MEDEWERKER OP DE BOEKING ==========
+  describe('23b. Per-Employee Price On Booking', () => {
+    it('should book with the price of the chosen employee, not the base price', async () => {
+      const uniq = Date.now().toString(36);
+
+      // Tweede medewerker die dezelfde dienst aanbiedt
+      const empRes = await authApi('/api/employees', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: `Prijs Emp ${uniq}`,
+          email: `prijsemp-${uniq}@test.com`,
+          password: 'test1234',
+        }),
+      });
+      expect(empRes.status).toBe(201);
+      const emp2 = empRes.body.data.id;
+
+      // Dienst met basisprijs 3000 (= de prijs van medewerker 1)
+      const svcRes = await authApi('/api/services', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: `Prijs Per Medewerker ${uniq}`,
+          duration: 30,
+          price: 3000,
+          employeeIds: [employeeId, emp2],
+        }),
+      });
+      expect(svcRes.status).toBe(201);
+      const svcId = svcRes.body.data.id;
+
+      // Medewerker 2 rekent 2000
+      const setPrice = await authApi(`/api/employees/${emp2}/services/${svcId}`, {
+        method: 'PUT',
+        body: JSON.stringify({ price: 2000 }),
+      });
+      expect(setPrice.status).toBe(200);
+
+      // De widget moet voor medewerker 2 ook 2000 tonen
+      const svcList = await api(`/api/services?salonId=${salonId}&employeeId=${emp2}`);
+      const shown = svcList.body.data.find((s: any) => s.id === svcId);
+      expect(shown.price).toBe(2000);
+
+      // Boeking bij medewerker 2 legt 2000 vast op de boeking
+      const workday = getNextWorkday(11);
+      const book = await api('/api/bookings', {
+        method: 'POST',
+        body: JSON.stringify({
+          salonId,
+          serviceId: svcId,
+          employeeId: emp2,
+          date: workday,
+          startTime: '11:00',
+          customerName: 'Prijs Klant',
+          customerEmail: `prijsklant-${uniq}@test.com`,
+        }),
+      });
+      expect(book.status).toBe(201);
+      expect(book.body.data.price).toBe(2000);
+
+      // Dienst opnieuw opslaan met dezelfde medewerkers mag de prijs per
+      // medewerker NIET wissen (anders valt medewerker 2 terug op 3000)
+      const upd = await authApi(`/api/services/${svcId}`, {
+        method: 'PUT',
+        body: JSON.stringify({ name: `Prijs Per Medewerker ${uniq}`, employeeIds: [employeeId, emp2] }),
+      });
+      expect(upd.status).toBe(200);
+
+      const afterUpdate = await api(`/api/services?salonId=${salonId}&employeeId=${emp2}`);
+      const stillShown = afterUpdate.body.data.find((s: any) => s.id === svcId);
+      expect(stillShown.price).toBe(2000);
+
+      // En de vastgelegde prijs op de boeking blijft ook na een basisprijswijziging staan
+      await authApi(`/api/services/${svcId}`, {
+        method: 'PUT',
+        body: JSON.stringify({ price: 4000 }),
+      });
+      const got = await authApi(`/api/bookings/${book.body.data.id}`);
+      expect(got.body.data.price).toBe(2000);
     });
   });
 

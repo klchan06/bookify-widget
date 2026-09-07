@@ -1,12 +1,16 @@
 import React from 'react';
 import { format, startOfWeek, addDays, isToday } from 'date-fns';
 import { nl } from 'date-fns/locale';
-import type { Booking } from '@bookify/shared';
+import type { Booking, EmployeeBreak } from '@bookify/shared';
 import { getEmployeeColor } from '../../utils/employeeColor';
 
 interface WeekViewProps {
   date: Date;
   bookings: Booking[];
+  /** Vaste pauzes; getoond als geblokkeerde band achter de afspraken */
+  breaks?: EmployeeBreak[];
+  /** Namen per medewerker-id, om te tonen van wie de pauze is */
+  employeeNames?: Record<string, string>;
   days?: number; // 4, 5, 6, or 7 (default 7)
   startFromDate?: boolean; // if true, start from `date` instead of Monday
   /** Volledige, geordende medewerkerlijst — voor stabiele, unieke kleuren */
@@ -101,7 +105,7 @@ function layoutBookings(bookings: Booking[]): Array<{ booking: Booking; col: num
   return result;
 }
 
-export function WeekView({ date, bookings, days: dayCount = 7, startFromDate = false, employeeIds, onSlotClick, onBookingClick }: WeekViewProps) {
+export function WeekView({ date, bookings, breaks = [], employeeNames = {}, days: dayCount = 7, startFromDate = false, employeeIds, onSlotClick, onBookingClick }: WeekViewProps) {
   const start = startFromDate ? date : startOfWeek(date, { weekStartsOn: 1 });
   const days = Array.from({ length: dayCount }, (_, i) => addDays(start, i));
   const minWidth = dayCount <= 4 ? '500px' : '700px';
@@ -149,6 +153,7 @@ export function WeekView({ date, bookings, days: dayCount = 7, startFromDate = f
         {days.map((day) => {
           const dateStr = format(day, 'yyyy-MM-dd');
           const dayBookings = bookings.filter((b) => b.date === dateStr);
+          const dayBreaks = breaks.filter((b) => b.dayOfWeek === day.getDay());
 
           return (
             <div key={dateStr} className={`relative border-l border-gray-200 ${isToday(day) ? 'bg-brand-50/30' : ''}`}>
@@ -171,6 +176,33 @@ export function WeekView({ date, bookings, days: dayCount = 7, startFromDate = f
                       }
                     }}
                   />
+                );
+              })}
+
+              {/* Pauzes als band achter de afspraken */}
+              {dayBreaks.map((br) => {
+                const startMinutes = timeToMinutes(br.startTime) - START_HOUR * 60;
+                const endMinutes = timeToMinutes(br.endTime) - START_HOUR * 60;
+                const top = (startMinutes / 60) * SLOT_HEIGHT;
+                const height = ((endMinutes - startMinutes) / 60) * SLOT_HEIGHT;
+                const who = employeeNames[br.employeeId];
+
+                return (
+                  <div
+                    key={br.id}
+                    className="absolute left-0 right-0 border-y border-amber-200 px-1 overflow-hidden pointer-events-none z-[5]"
+                    style={{
+                      top: `${top}px`,
+                      height: `${Math.max(height, 12)}px`,
+                      background:
+                        'repeating-linear-gradient(45deg, #fef3c7, #fef3c7 6px, #fde68a 6px, #fde68a 12px)',
+                    }}
+                    title={`${br.label || 'Pauze'}${who ? ' - ' + who : ''} ${br.startTime} - ${br.endTime}`}
+                  >
+                    <span className="text-[10px] font-medium text-amber-900 truncate block leading-tight">
+                      {br.label || 'Pauze'}{who ? ` · ${who}` : ''}
+                    </span>
+                  </div>
                 );
               })}
 
