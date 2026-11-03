@@ -658,7 +658,7 @@ describe('Boekgerust Functional Tests', () => {
       const bookingId = book.body.data.id;
 
       // Cancel with reason
-      const cancelRes = await api(`/api/bookings/${bookingId}/cancel`, {
+      const cancelRes = await authApi(`/api/bookings/${bookingId}/cancel`, {
         method: 'PUT',
         body: JSON.stringify({ cancelReason: 'Klant ziek' }),
       });
@@ -1443,7 +1443,7 @@ describe('Boekgerust Functional Tests', () => {
       const has1000a = avail1.body.data.slots.some((s: any) => s.time === '10:00' && s.available);
       expect(has1000a).toBe(false);
 
-      await api(`/api/bookings/${bookingId}/cancel`, {
+      await authApi(`/api/bookings/${bookingId}/cancel`, {
         method: 'PUT',
         body: JSON.stringify({ cancelReason: 'test' }),
       });
@@ -1873,7 +1873,7 @@ describe('Boekgerust Functional Tests', () => {
       expect(b2.status).toBe(201);
 
       // Cancel b2
-      await api(`/api/bookings/${b2.body.data.id}/cancel`, {
+      await authApi(`/api/bookings/${b2.body.data.id}/cancel`, {
         method: 'PUT',
         body: JSON.stringify({ cancelReason: 'test' }),
       });
@@ -2027,6 +2027,95 @@ describe('Boekgerust Functional Tests', () => {
       expect(login.status).toBe(200);
       expect(login.body.data.token).toBeTruthy();
       expect(login.body.data.user.role).toBe('admin');
+    });
+  });
+
+  // ========== 41. RECHTEN PER ROL ==========
+  describe('41. Role Permissions', () => {
+    let empToken = '';
+    let empId = '';
+    const asEmp = (path: string, opts?: RequestInit) =>
+      api(path, { ...opts, headers: { Authorization: `Bearer ${empToken}` } });
+
+    beforeAll(async () => {
+      const uniq = Date.now().toString(36);
+      const email = `roleemp-${uniq}@test.com`;
+      const password = 'test1234';
+      const empRes = await authApi('/api/employees', {
+        method: 'POST',
+        body: JSON.stringify({ name: `Rol Emp ${uniq}`, email, password, role: 'employee' }),
+      });
+      empId = empRes.body.data.id;
+      const login = await api('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ email, password }),
+      });
+      empToken = login.body.data.token;
+    });
+
+    it('employee sees only own figures on the dashboard', async () => {
+      const res = await asEmp('/api/bookings/stats');
+      expect(res.status).toBe(200);
+      expect(res.body.data.scope).toBe('own');
+      expect(res.body.data.perEmployee.map((e: any) => e.employeeId)).toEqual([empId]);
+
+      const owner = await authApi('/api/bookings/stats');
+      expect(owner.body.data.scope).toBe('salon');
+    });
+
+    it('employee cannot make themselves admin or owner', async () => {
+      for (const role of ['admin', 'owner']) {
+        const res = await asEmp(`/api/employees/${empId}`, {
+          method: 'PUT',
+          body: JSON.stringify({ role }),
+        });
+        expect(res.status).toBe(403);
+      }
+    });
+
+    it('employee cannot manage colleagues, services or settings', async () => {
+      expect((await asEmp(`/api/employees/${employeeId}`, { method: 'DELETE' })).status).toBe(403);
+      expect((await asEmp(`/api/employees/${employeeId}/working-hours`, {
+        method: 'PUT',
+        body: JSON.stringify([]),
+      })).status).toBe(403);
+      expect((await asEmp(`/api/services/${testServiceId}`, { method: 'DELETE' })).status).toBe(403);
+      expect((await asEmp('/api/salon/settings', {
+        method: 'PUT',
+        body: JSON.stringify({ slotDuration: 15 }),
+      })).status).toBe(403);
+      expect((await asEmp('/api/customers/export')).status).toBe(403);
+    });
+
+    it('employee can set own duration for a service, not a colleague\'s', async () => {
+      const own = await asEmp(`/api/employees/${empId}/services/${testServiceId}`, {
+        method: 'PUT',
+        body: JSON.stringify({ price: null, duration: 20 }),
+      });
+      expect(own.status).toBe(200);
+      expect(own.body.data.duration).toBe(20);
+
+      const other = await asEmp(`/api/employees/${employeeId}/services/${testServiceId}`, {
+        method: 'PUT',
+        body: JSON.stringify({ price: null, duration: 20 }),
+      });
+      expect(other.status).toBe(403);
+    });
+
+    it('deactivated employee loses access with an existing token', async () => {
+      await authApi(`/api/employees/${empId}`, {
+        method: 'PUT',
+        body: JSON.stringify({ isActive: false }),
+      });
+      expect((await asEmp('/api/bookings/stats')).status).toBe(401);
+    });
+
+    it('cancelling requires login', async () => {
+      const res = await api('/api/bookings/00000000-0000-0000-0000-000000000000/cancel', {
+        method: 'PUT',
+        body: JSON.stringify({ cancelReason: 'x' }),
+      });
+      expect(res.status).toBe(401);
     });
   });
 

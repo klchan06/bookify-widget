@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { prisma } from '../utils/prisma.js';
 import { validate } from '../middleware/validate.js';
-import { authenticate, AuthRequest } from '../middleware/auth.js';
+import { authenticate, AuthRequest, isManager, requireManager } from '../middleware/auth.js';
 import { getAvailableSlots } from '../services/availability.service.js';
 import {
   sendBookingConfirmation,
@@ -17,6 +17,9 @@ import { today, weekRange, monthRange, isoWeekNumber, monthLabel } from '../util
 import crypto from 'crypto';
 
 const router = Router();
+
+/** Afspraken die doorgaan of doorgingen. Geannuleerd en niet-verschenen tellen niet mee. */
+const COUNTED_STATUSES = ['pending', 'confirmed', 'completed'] as const;
 
 function timeToMinutes(time: string): number {
   const [h, m] = time.split(':').map(Number);
@@ -394,64 +397,91 @@ router.post('/recurring', authenticate, validate(recurringBookingSchema), async 
 router.get('/stats', authenticate, async (req: AuthRequest, res: Response, next) => {
   try {
     const salonId = req.user!.salonId;
+    // Eigenaar/admin zien de hele salon; een medewerker alleen zijn eigen cijfers.
+    // Die beperking zit hier in de query, niet alleen in wat het dashboard toont.
+    const ownOnly = !isManager(req.user);
+    const scopeEmployeeId = ownOnly ? req.user!.employeeId : undefined;
 
     // Alle kalenderberekeningen in de tijdzone van de salon, niet in de UTC van de server
     const todayStr = today();
     const week = weekRange(todayStr);
     const month = monthRange(todayStr);
 
-    const [todayBookings, weekBookings, monthBookings, totalCustomers, employees] = await Promise.all([
-      prisma.booking.findMany({
-        where: { salonId, date: todayStr, status: { not: 'cancelled' } },
-        select: { employeeId: true },
-      }),
-      prisma.booking.findMany({
-        where: { salonId, date: { gte: week.start, lte: week.end }, status: { not: 'cancelled' } },
-        select: { employeeId: true },
-      }),
+    // EEN set afspraken (week en maand kunnen over de maandgrens lopen) en EEN
+    // statusregel voor alle cijfers, zodat aantallen en omzet altijd over dezelfde
+    // afspraken gaan. Geannuleerd en niet-verschenen tellen nergens mee.
+    const rangeStart = week.start < month.start ? week.start : month.start;
+    const rangeEnd = week.end > month.end ? week.end : month.end;
+
+    const [bookings, totalCustomers, employees] = await Promise.all([
       prisma.booking.findMany({
         where: {
           salonId,
-          date: { gte: month.start, lte: month.end },
-          status: { in: ['confirmed', 'completed'] },
+          ...(scopeEmployeeId ? { employeeId: scopeEmployeeId } : {}),
+          date: { gte: rangeStart, lte: rangeEnd },
+          status: { in: [...COUNTED_STATUSES] },
         },
-        include: { service: true },
+        select: {
+          employeeId: true,
+          serviceId: true,
+          date: true,
+          price: true,
+          service: { select: { price: true } },
+        },
       }),
-      prisma.customer.count({ where: { salonId } }),
+      prisma.customer.count({
+        where: {
+          salonId,
+          // Medewerker: alleen klanten die bij hem/haar zijn geweest of gepland staan
+          ...(scopeEmployeeId
+            ? { bookings: { some: { employeeId: scopeEmployeeId, status: { in: [...COUNTED_STATUSES] } } } }
+            : {}),
+        },
+      }),
       prisma.employee.findMany({
-        where: { salonId, isActive: true },
-        select: { id: true, name: true },
+        where: { salonId, ...(scopeEmployeeId ? { id: scopeEmployeeId } : {}) },
+        select: { id: true, name: true, isActive: true },
         orderBy: { name: 'asc' },
       }),
     ]);
 
+    const todayBookings = bookings.filter((b) => b.date === todayStr);
+    const weekBookings = bookings.filter((b) => b.date >= week.start && b.date <= week.end);
+    const monthBookings = bookings.filter((b) => b.date >= month.start && b.date <= month.end);
+
     // Omzet op basis van de prijs van de betrokken medewerker, niet de basisprijs
     const overrides = await loadOverrideMap(salonId);
-    const priceOf = (b: typeof monthBookings[number]) => bookingPriceFrom(b, overrides);
-    const monthRevenue = monthBookings.reduce((sum: number, b) => sum + priceOf(b), 0);
+    const priceOf = (b: typeof bookings[number]) => bookingPriceFrom(b, overrides);
+    const sumPrice = (rows: typeof bookings) => rows.reduce((sum: number, b) => sum + priceOf(b), 0);
+    const monthRevenue = sumPrice(monthBookings);
 
     // Deze maand valt uiteen in wat al geweest is en wat nog in de agenda staat.
     // Zonder die splitsing lijkt de omzet te hoog voor wie denkt aan "tot nu toe verdiend".
     const realized = monthBookings.filter((b) => b.date <= todayStr);
     const upcoming = monthBookings.filter((b) => b.date > todayStr);
 
-    // Per medewerker tellen, zodat te zien is wie wat op de agenda heeft staan
-    const countBy = (rows: Array<{ employeeId: string }>, employeeId: string) =>
-      rows.filter((r) => r.employeeId === employeeId).length;
-
-    const perEmployee = employees.map((e: { id: string; name: string }) => ({
-      employeeId: e.id,
-      name: e.name,
-      todayCount: countBy(todayBookings, e.id),
-      weekCount: countBy(weekBookings, e.id),
-      monthRevenue: monthBookings
-        .filter((b) => b.employeeId === e.id)
-        .reduce((sum: number, b) => sum + priceOf(b), 0),
-    }));
+    // Per medewerker tellen, zodat te zien is wie wat op de agenda heeft staan.
+    // Ook een inactieve medewerker met afspraken in deze periode, anders telt de
+    // uitsplitsing niet op tot het totaal.
+    const withBookings = new Set(bookings.map((b) => b.employeeId));
+    const perEmployee = employees
+      .filter((e) => e.isActive || withBookings.has(e.id))
+      .map((e) => {
+        const mine = (rows: typeof bookings) => rows.filter((b) => b.employeeId === e.id);
+        return {
+          employeeId: e.id,
+          name: e.name,
+          todayCount: mine(todayBookings).length,
+          weekCount: mine(weekBookings).length,
+          monthCount: mine(monthBookings).length,
+          monthRevenue: sumPrice(mine(monthBookings)),
+        };
+      });
 
     res.json({
       success: true,
       data: {
+        scope: ownOnly ? 'own' : 'salon',
         todayCount: todayBookings.length,
         weekCount: weekBookings.length,
         monthRevenue,
@@ -462,8 +492,8 @@ router.get('/stats', authenticate, async (req: AuthRequest, res: Response, next)
         weekStart: week.start,
         weekEnd: week.end,
         monthLabel: monthLabel(todayStr),
-        monthRevenueRealized: realized.reduce((sum: number, b) => sum + priceOf(b), 0),
-        monthRevenueUpcoming: upcoming.reduce((sum: number, b) => sum + priceOf(b), 0),
+        monthRevenueRealized: sumPrice(realized),
+        monthRevenueUpcoming: sumPrice(upcoming),
         monthBookingCount: monthBookings.length,
         perEmployee,
       },
@@ -707,6 +737,17 @@ router.put('/:id', authenticate, validate(updateBookingSchema), async (req: Auth
       return;
     }
 
+    // Verplaatsen naar een andere medewerker kan alleen binnen dezelfde salon
+    if (req.body.employeeId && req.body.employeeId !== existing.employeeId) {
+      const target = await prisma.employee.findFirst({
+        where: { id: req.body.employeeId, salonId: req.user!.salonId },
+      });
+      if (!target) {
+        res.status(404).json({ success: false, error: 'Medewerker niet gevonden' });
+        return;
+      }
+    }
+
     const updateData: Record<string, unknown> = {};
     const effEmpId = req.body.employeeId || existing.employeeId;
 
@@ -772,10 +813,19 @@ router.put('/:id', authenticate, validate(updateBookingSchema), async (req: Auth
   }
 });
 
-// PUT /api/bookings/:id/cancel
-router.put('/:id/cancel', async (req: Request, res: Response, next) => {
+// PUT /api/bookings/:id/cancel - vanuit het dashboard. Klanten annuleren via
+// /manage/:token/cancel; zonder login mag niemand op id een afspraak annuleren.
+router.put('/:id/cancel', authenticate, async (req: AuthRequest, res: Response, next) => {
   try {
     const { cancelReason } = req.body || {};
+
+    const existing = await prisma.booking.findFirst({
+      where: { id: req.params.id, salonId: req.user!.salonId },
+    });
+    if (!existing) {
+      res.status(404).json({ success: false, error: 'Afspraak niet gevonden' });
+      return;
+    }
 
     const booking = await prisma.booking.update({
       where: { id: req.params.id },
@@ -890,7 +940,7 @@ router.patch('/:id/status', authenticate, async (req: AuthRequest, res: Response
 
 // DELETE /api/bookings/:id - definitief verwijderen (verdwijnt uit agenda,
 // slot komt direct weer vrij in de widget)
-router.delete('/:id', authenticate, async (req: AuthRequest, res: Response, next) => {
+router.delete('/:id', authenticate, requireManager, async (req: AuthRequest, res: Response, next) => {
   try {
     const existing = await prisma.booking.findFirst({
       where: { id: req.params.id, salonId: req.user!.salonId },

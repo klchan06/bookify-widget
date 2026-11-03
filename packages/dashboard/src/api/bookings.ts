@@ -11,6 +11,8 @@ export interface BookingFilters {
 
 /** Cijfers voor het dashboard. Alle datums in de tijdzone van de salon. */
 export interface BookingStats {
+  /** 'salon' voor eigenaar/admin, 'own' voor een medewerker (alleen eigen cijfers) */
+  scope: 'salon' | 'own';
   todayCount: number;
   weekCount: number;
   monthRevenue: number;
@@ -31,6 +33,7 @@ export interface BookingStats {
     name: string;
     todayCount: number;
     weekCount: number;
+    monthCount: number;
     monthRevenue: number;
   }>;
 }

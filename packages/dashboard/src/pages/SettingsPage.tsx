@@ -11,6 +11,7 @@ import { salonApi } from '../api/salon';
 import { calendarApi } from '../api/calendar';
 import type { Salon, SalonSettings } from '@bookify/shared';
 import toast from 'react-hot-toast';
+import { useIsManager } from '../hooks/useAuth';
 
 type Tab = 'business' | 'booking' | 'widget' | 'notifications' | 'integrations';
 
@@ -23,19 +24,24 @@ const TABS: { id: Tab; label: string; icon: React.ReactNode }[] = [
 ];
 
 export function SettingsPage() {
-  const [activeTab, setActiveTab] = useState<Tab>('business');
+  // Salon-instellingen zijn voor eigenaar/admin; een medewerker koppelt alleen zijn eigen agenda
+  const isManager = useIsManager();
+  const tabs = isManager ? TABS : TABS.filter((t) => t.id === 'integrations');
+  const [activeTab, setActiveTab] = useState<Tab>(isManager ? 'business' : 'integrations');
 
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-gray-900">Instellingen</h1>
-        <p className="text-gray-500 mt-1">Beheer je salon en configuratie</p>
+        <p className="text-gray-500 mt-1">
+          {isManager ? 'Beheer je salon en configuratie' : 'Koppel je agenda aan je telefoon'}
+        </p>
       </div>
 
       {/* Tabs */}
       <div className="border-b border-gray-200 overflow-x-auto">
         <div className="flex gap-0 min-w-max">
-          {TABS.map((tab) => (
+          {tabs.map((tab) => (
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
@@ -54,10 +60,10 @@ export function SettingsPage() {
 
       {/* Tab content */}
       <div className="card">
-        {activeTab === 'business' && <BusinessTab />}
-        {activeTab === 'booking' && <BookingTab />}
-        {activeTab === 'widget' && <WidgetTab />}
-        {activeTab === 'notifications' && <NotificationsTab />}
+        {isManager && activeTab === 'business' && <BusinessTab />}
+        {isManager && activeTab === 'booking' && <BookingTab />}
+        {isManager && activeTab === 'widget' && <WidgetTab />}
+        {isManager && activeTab === 'notifications' && <NotificationsTab />}
         {activeTab === 'integrations' && <IntegrationsTab />}
       </div>
     </div>

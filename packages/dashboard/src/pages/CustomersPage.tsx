@@ -21,6 +21,7 @@ import {
   useImportCustomers, useMergeCustomers,
 } from '../hooks/useCustomers';
 import { customersApi } from '../api/customers';
+import { useIsManager } from '../hooks/useAuth';
 import type { Customer } from '@bookify/shared';
 
 // ===== CSV Helpers =====
@@ -249,6 +250,7 @@ const formatPrice = (cents: number) =>
 // ===== Main Page =====
 
 export function CustomersPage() {
+  const isManager = useIsManager();
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -359,23 +361,27 @@ export function CustomersPage() {
           >
             Klant aanmaken
           </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            icon={<Upload className="w-4 h-4" />}
-            onClick={() => setShowImportModal(true)}
-          >
-            Importeren
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            icon={<Download className="w-4 h-4" />}
-            onClick={handleExport}
-            loading={exportLoading}
-          >
-            Exporteren
-          </Button>
+          {isManager && (
+            <>
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<Upload className="w-4 h-4" />}
+                onClick={() => setShowImportModal(true)}
+              >
+                Importeren
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<Download className="w-4 h-4" />}
+                onClick={handleExport}
+                loading={exportLoading}
+              >
+                Exporteren
+              </Button>
+            </>
+          )}
         </div>
       </div>
 
@@ -499,6 +505,7 @@ function CustomerDetail({ id, onBack }: { id: string; onBack: () => void }) {
   const { data: bookings, isLoading: bookingsLoading } = useCustomerBookings(id);
   const deleteMutation = useDeleteCustomer();
   const updateMutation = useUpdateCustomer();
+  const isManager = useIsManager();
 
   const [showEditModal, setShowEditModal] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -612,15 +619,17 @@ function CustomerDetail({ id, onBack }: { id: string; onBack: () => void }) {
             >
               Bewerken
             </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              icon={<Merge className="w-4 h-4" />}
-              onClick={() => setShowMergeModal(true)}
-            >
-              Samenvoegen
-            </Button>
-            {customer.isActive ? (
+            {isManager && (
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<Merge className="w-4 h-4" />}
+                onClick={() => setShowMergeModal(true)}
+              >
+                Samenvoegen
+              </Button>
+            )}
+            {!isManager ? null : customer.isActive ? (
               <Button
                 variant="danger"
                 size="sm"

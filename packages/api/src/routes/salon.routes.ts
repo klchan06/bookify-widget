@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { prisma } from '../utils/prisma.js';
 import { validate } from '../middleware/validate.js';
-import { authenticate, AuthRequest } from '../middleware/auth.js';
+import { authenticate, AuthRequest, requireManager } from '../middleware/auth.js';
 
 const router = Router();
 
@@ -74,7 +74,7 @@ router.get('/', async (req: Request, res: Response, next) => {
 });
 
 // PUT /api/salon
-router.put('/', authenticate, validate(updateSalonSchema), async (req: AuthRequest, res: Response, next) => {
+router.put('/', authenticate, requireManager, validate(updateSalonSchema), async (req: AuthRequest, res: Response, next) => {
   try {
     const salon = await prisma.salon.update({
       where: { id: req.user!.salonId },
@@ -106,7 +106,7 @@ router.get('/settings', authenticate, async (req: AuthRequest, res: Response, ne
 });
 
 // PUT /api/salon/settings
-router.put('/settings', authenticate, validate(updateSettingsSchema), async (req: AuthRequest, res: Response, next) => {
+router.put('/settings', authenticate, requireManager, validate(updateSettingsSchema), async (req: AuthRequest, res: Response, next) => {
   try {
     const settings = await prisma.salonSettings.upsert({
       where: { salonId: req.user!.salonId },
@@ -134,7 +134,7 @@ router.get('/email-templates', authenticate, async (req: AuthRequest, res: Respo
 });
 
 // PUT /api/salon/email-templates/:type - Update template
-router.put('/email-templates/:type', authenticate, async (req: AuthRequest, res: Response, next) => {
+router.put('/email-templates/:type', authenticate, requireManager, async (req: AuthRequest, res: Response, next) => {
   try {
     const { subject, body, isActive } = req.body;
     const template = await prisma.emailTemplate.upsert({
@@ -149,7 +149,7 @@ router.put('/email-templates/:type', authenticate, async (req: AuthRequest, res:
 });
 
 // POST /api/salon/email-templates/:type/preview - Preview template with sample data
-router.post('/email-templates/:type/preview', authenticate, async (req: AuthRequest, res: Response, next) => {
+router.post('/email-templates/:type/preview', authenticate, requireManager, async (req: AuthRequest, res: Response, next) => {
   try {
     const salon = await prisma.salon.findUnique({ where: { id: req.user!.salonId } });
     const template = await prisma.emailTemplate.findFirst({

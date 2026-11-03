@@ -861,8 +861,8 @@ describe('Boekgerust API - Complete Feature Test', () => {
       expect(body.success).toBe(false);
     });
 
-    it('should cancel a booking (public endpoint)', async () => {
-      const { status, body } = await api(`/api/bookings/${bookingId}/cancel`, {
+    it('should cancel a booking (dashboard, auth required)', async () => {
+      const { status, body } = await authApi(`/api/bookings/${bookingId}/cancel`, token, {
         method: 'PUT',
         body: JSON.stringify({ cancelReason: 'Test annulering' }),
       });

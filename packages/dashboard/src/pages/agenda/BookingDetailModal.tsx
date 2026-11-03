@@ -8,6 +8,7 @@ import { Badge } from '../../components/Badge';
 import { Avatar } from '../../components/Avatar';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { useUpdateBookingStatus, useDeleteBooking } from '../../hooks/useBookings';
+import { useAuth, useIsManager } from '../../hooks/useAuth';
 import type { Booking, BookingStatus } from '@bookify/shared';
 
 interface BookingDetailModalProps {
@@ -21,6 +22,9 @@ export function BookingDetailModal({ isOpen, onClose, booking }: BookingDetailMo
   const deleteBooking = useDeleteBooking();
   const [confirmAction, setConfirmAction] = useState<{ status: BookingStatus; label: string } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const isManager = useIsManager();
+  const { user } = useAuth();
+  const showPrice = isManager || booking.employeeId === user?.employeeId;
 
   const handleStatusChange = (status: BookingStatus) => {
     updateStatus.mutate(
@@ -83,8 +87,9 @@ export function BookingDetailModal({ isOpen, onClose, booking }: BookingDetailMo
                 <p className="text-sm font-medium text-gray-900">{booking.service.name}</p>
                 <p className="text-sm text-gray-500">
                   {/* Prijs/duur van deze medewerker, niet de basisprijs van de dienst */}
-                  {booking.duration ?? booking.service.duration} min -{' '}
-                  {formatPrice(booking.price ?? booking.service.price)}
+                  {booking.duration ?? booking.service.duration} min
+                  {/* Een medewerker ziet afspraken van collega's, maar niet wat die opleveren */}
+                  {showPrice && <> - {formatPrice(booking.price ?? booking.service.price)}</>}
                 </p>
               </div>
             </div>
@@ -162,17 +167,19 @@ export function BookingDetailModal({ isOpen, onClose, booking }: BookingDetailMo
               </>
             )}
 
-            {/* Verwijderen: altijd beschikbaar (ook voor geannuleerde afspraken).
-                Haalt de afspraak echt weg → verdwijnt uit agenda, slot weer vrij. */}
-            <Button
-              size="sm"
-              variant="ghost"
-              icon={<Trash2 className="w-4 h-4" />}
-              onClick={() => setConfirmDelete(true)}
-              className="text-red-600 hover:text-red-700 hover:bg-red-50 ml-auto"
-            >
-              Verwijderen
-            </Button>
+            {/* Verwijderen: definitief, dus alleen eigenaar/admin. Een medewerker
+                annuleert; dat komt het tijdslot ook weer vrij. */}
+            {isManager && (
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={<Trash2 className="w-4 h-4" />}
+                onClick={() => setConfirmDelete(true)}
+                className="text-red-600 hover:text-red-700 hover:bg-red-50 ml-auto"
+              >
+                Verwijderen
+              </Button>
+            )}
           </div>
         </div>
       </Modal>

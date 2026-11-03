@@ -3,7 +3,14 @@ import { z } from 'zod';
 import bcrypt from 'bcryptjs';
 import { prisma } from '../utils/prisma.js';
 import { validate } from '../middleware/validate.js';
-import { authenticate, optionalAuth, AuthRequest } from '../middleware/auth.js';
+import {
+  authenticate,
+  optionalAuth,
+  AuthRequest,
+  isManager,
+  requireManager,
+  requireSelfOrManager,
+} from '../middleware/auth.js';
 
 const router = Router();
 
@@ -160,9 +167,14 @@ router.get('/:id', async (req, res: Response, next) => {
 });
 
 // POST /api/employees
-router.post('/', authenticate, validate(employeeSchema), async (req: AuthRequest, res: Response, next) => {
+router.post('/', authenticate, requireManager, validate(employeeSchema), async (req: AuthRequest, res: Response, next) => {
   try {
     const { password, ...data } = req.body;
+    // Er is maar een eigenaar; die rol wordt niet via de medewerkerslijst uitgedeeld
+    if (data.role === 'owner') {
+      res.status(403).json({ success: false, error: 'Er kan geen tweede eigenaar worden aangemaakt.' });
+      return;
+    }
     const passwordHash = password ? await bcrypt.hash(password, 12) : undefined;
     const salonId = req.user!.salonId;
 
@@ -211,7 +223,7 @@ router.post('/', authenticate, validate(employeeSchema), async (req: AuthRequest
 });
 
 // PUT /api/employees/:id
-router.put('/:id', authenticate, validate(employeeSchema.partial()), async (req: AuthRequest, res: Response, next) => {
+router.put('/:id', authenticate, requireSelfOrManager, validate(employeeSchema.partial()), async (req: AuthRequest, res: Response, next) => {
   try {
     const existing = await prisma.employee.findFirst({
       where: { id: req.params.id, salonId: req.user!.salonId },
@@ -222,6 +234,28 @@ router.put('/:id', authenticate, validate(employeeSchema.partial()), async (req:
     }
 
     const { password, ...data } = req.body;
+
+    // Rol en actief/inactief: alleen eigenaar of admin, en de eigenaar-rol verandert
+    // nooit (anders kan iemand zichzelf eigenaar maken of de eigenaar degraderen).
+    const roleChange = data.role !== undefined && data.role !== existing.role;
+    const activeChange = data.isActive !== undefined && data.isActive !== existing.isActive;
+    if ((roleChange || activeChange) && !isManager(req.user)) {
+      res.status(403).json({ success: false, error: 'Alleen de eigenaar of een admin kan rollen en status aanpassen.' });
+      return;
+    }
+    if (roleChange && (existing.role === 'owner' || data.role === 'owner')) {
+      res.status(403).json({ success: false, error: 'De eigenaar-rol kan niet worden overgedragen of gewijzigd.' });
+      return;
+    }
+    if (activeChange && existing.role === 'owner') {
+      res.status(403).json({ success: false, error: 'De eigenaar kan niet op inactief worden gezet.' });
+      return;
+    }
+    // Een admin past de gegevens of het wachtwoord van de eigenaar niet aan
+    if (existing.role === 'owner' && req.user!.employeeId !== existing.id) {
+      res.status(403).json({ success: false, error: 'Alleen de eigenaar kan zijn eigen gegevens aanpassen.' });
+      return;
+    }
     const updateData: Record<string, unknown> = { ...data };
     if (password) {
       updateData.passwordHash = await bcrypt.hash(password, 12);
@@ -242,7 +276,7 @@ router.put('/:id', authenticate, validate(employeeSchema.partial()), async (req:
 });
 
 // DELETE /api/employees/:id
-router.delete('/:id', authenticate, async (req: AuthRequest, res: Response, next) => {
+router.delete('/:id', authenticate, requireManager, async (req: AuthRequest, res: Response, next) => {
   try {
     const existing = await prisma.employee.findFirst({
       where: { id: req.params.id, salonId: req.user!.salonId },
@@ -284,12 +318,20 @@ router.get('/:id/working-hours', async (req, res: Response, next) => {
 });
 
 // PUT /api/employees/:id/working-hours
-router.put('/:id/working-hours', authenticate, (req, _res, next) => {
+router.put('/:id/working-hours', authenticate, requireSelfOrManager, (req, _res, next) => {
   if (!Array.isArray(req.body) && req.body.hours) req.body = req.body.hours;
   next();
 }, validate(workingHoursSchema), async (req: AuthRequest, res: Response, next) => {
   try {
     const employeeId = req.params.id;
+
+    const employee = await prisma.employee.findFirst({
+      where: { id: employeeId, salonId: req.user!.salonId },
+    });
+    if (!employee) {
+      res.status(404).json({ success: false, error: 'Medewerker niet gevonden' });
+      return;
+    }
     const hours: Array<{ dayOfWeek: number; startTime: string; endTime: string; isWorking: boolean }> = Array.isArray(req.body) ? req.body : req.body.hours;
 
     // Delete existing and recreate
@@ -323,7 +365,7 @@ router.get('/:id/breaks', async (req, res: Response, next) => {
 });
 
 // PUT /api/employees/:id/breaks - vervangt alle pauzes van deze medewerker
-router.put('/:id/breaks', authenticate, (req, _res, next) => {
+router.put('/:id/breaks', authenticate, requireSelfOrManager, (req, _res, next) => {
   if (!Array.isArray(req.body) && req.body.breaks) req.body = req.body.breaks;
   next();
 }, validate(breakSchema), async (req: AuthRequest, res: Response, next) => {
@@ -392,9 +434,17 @@ router.put('/:id/breaks', authenticate, (req, _res, next) => {
 });
 
 // POST /api/employees/:id/special-days
-router.post('/:id/special-days', authenticate, validate(specialDaySchema), async (req: AuthRequest, res: Response, next) => {
+router.post('/:id/special-days', authenticate, requireSelfOrManager, validate(specialDaySchema), async (req: AuthRequest, res: Response, next) => {
   try {
     const employeeId = req.params.id;
+
+    const employee = await prisma.employee.findFirst({
+      where: { id: employeeId, salonId: req.user!.salonId },
+    });
+    if (!employee) {
+      res.status(404).json({ success: false, error: 'Medewerker niet gevonden' });
+      return;
+    }
 
     const specialDay = await prisma.specialDay.upsert({
       where: { employeeId_date: { employeeId, date: req.body.date } },
@@ -409,7 +459,7 @@ router.post('/:id/special-days', authenticate, validate(specialDaySchema), async
 });
 
 // DELETE /api/employees/:id/special-days/:dayId
-router.delete('/:id/special-days/:dayId', authenticate, async (req: AuthRequest, res: Response, next) => {
+router.delete('/:id/special-days/:dayId', authenticate, requireSelfOrManager, async (req: AuthRequest, res: Response, next) => {
   try {
     const employee = await prisma.employee.findFirst({
       where: { id: req.params.id, salonId: req.user!.salonId },
@@ -418,7 +468,14 @@ router.delete('/:id/special-days/:dayId', authenticate, async (req: AuthRequest,
       res.status(404).json({ success: false, error: 'Medewerker niet gevonden' });
       return;
     }
-    await prisma.specialDay.delete({ where: { id: req.params.dayId } });
+    // Alleen een vrije dag van DEZE medewerker, niet een willekeurig id
+    const { count } = await prisma.specialDay.deleteMany({
+      where: { id: req.params.dayId, employeeId: req.params.id },
+    });
+    if (count === 0) {
+      res.status(404).json({ success: false, error: 'Speciale dag niet gevonden' });
+      return;
+    }
     res.json({ success: true, message: 'Speciale dag verwijderd' });
   } catch (err) {
     next(err);
@@ -439,7 +496,7 @@ router.get('/:id/special-days', async (req, res: Response, next) => {
 });
 
 // GET /api/employees/:id/services - diensten met prijs/duur per medewerker
-router.get('/:id/services', authenticate, async (req: AuthRequest, res: Response, next) => {
+router.get('/:id/services', authenticate, requireSelfOrManager, async (req: AuthRequest, res: Response, next) => {
   try {
     const employee = await prisma.employee.findFirst({
       where: { id: req.params.id, salonId: req.user!.salonId },
@@ -481,7 +538,7 @@ const empServiceSchema = z.object({
   price: z.number().int().min(0).nullable().optional(),
   duration: z.number().int().min(0).nullable().optional(),
 });
-router.put('/:id/services/:serviceId', authenticate, validate(empServiceSchema), async (req: AuthRequest, res: Response, next) => {
+router.put('/:id/services/:serviceId', authenticate, requireSelfOrManager, validate(empServiceSchema), async (req: AuthRequest, res: Response, next) => {
   try {
     const employee = await prisma.employee.findFirst({
       where: { id: req.params.id, salonId: req.user!.salonId },

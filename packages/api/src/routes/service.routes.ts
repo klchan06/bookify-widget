@@ -2,7 +2,7 @@ import { Router, Response } from 'express';
 import { z } from 'zod';
 import { prisma } from '../utils/prisma.js';
 import { validate } from '../middleware/validate.js';
-import { authenticate, optionalAuth, AuthRequest } from '../middleware/auth.js';
+import { authenticate, optionalAuth, AuthRequest, requireManager } from '../middleware/auth.js';
 
 const router = Router();
 
@@ -74,7 +74,7 @@ router.get('/', optionalAuth, async (req, res: Response, next) => {
 });
 
 // POST /api/services
-router.post('/', authenticate, validate(serviceSchema), async (req: AuthRequest, res: Response, next) => {
+router.post('/', authenticate, requireManager, validate(serviceSchema), async (req: AuthRequest, res: Response, next) => {
   try {
     const { employeeIds, ...data } = req.body;
 
@@ -97,7 +97,7 @@ router.post('/', authenticate, validate(serviceSchema), async (req: AuthRequest,
 });
 
 // PUT /api/services/reorder
-router.put('/reorder', authenticate, async (req: AuthRequest, res: Response, next) => {
+router.put('/reorder', authenticate, requireManager, async (req: AuthRequest, res: Response, next) => {
   try {
     const { ids } = req.body;
     if (!Array.isArray(ids)) {
@@ -116,7 +116,7 @@ router.put('/reorder', authenticate, async (req: AuthRequest, res: Response, nex
 });
 
 // PUT /api/services/:id
-router.put('/:id', authenticate, validate(serviceSchema.partial()), async (req: AuthRequest, res: Response, next) => {
+router.put('/:id', authenticate, requireManager, validate(serviceSchema.partial()), async (req: AuthRequest, res: Response, next) => {
   try {
     const { employeeIds, ...data } = req.body;
 
@@ -168,7 +168,7 @@ router.put('/:id', authenticate, validate(serviceSchema.partial()), async (req: 
 });
 
 // DELETE /api/services/:id
-router.delete('/:id', authenticate, async (req: AuthRequest, res: Response, next) => {
+router.delete('/:id', authenticate, requireManager, async (req: AuthRequest, res: Response, next) => {
   try {
     const existing = await prisma.service.findFirst({
       where: { id: req.params.id, salonId: req.user!.salonId },

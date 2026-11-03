@@ -1,6 +1,6 @@
 import { Router, Response } from 'express';
 import { prisma } from '../utils/prisma.js';
-import { authenticate, AuthRequest } from '../middleware/auth.js';
+import { authenticate, AuthRequest, requireManager } from '../middleware/auth.js';
 import { bookingPriceFrom, loadOverrideMap } from '../utils/pricing.js';
 
 const router = Router();
@@ -71,7 +71,7 @@ router.get('/search', authenticate, async (req: AuthRequest, res: Response, next
 });
 
 // GET /api/customers/export - Export all customers as JSON
-router.get('/export', authenticate, async (req: AuthRequest, res: Response, next) => {
+router.get('/export', authenticate, requireManager, async (req: AuthRequest, res: Response, next) => {
   try {
     const customers = await prisma.customer.findMany({
       where: { salonId: req.user!.salonId, isActive: true },
@@ -147,7 +147,7 @@ router.post('/', authenticate, async (req: AuthRequest, res: Response, next) => 
 });
 
 // POST /api/customers/import - Import customers from CSV/JSON (optimized for large batches)
-router.post('/import', authenticate, async (req: AuthRequest, res: Response, next) => {
+router.post('/import', authenticate, requireManager, async (req: AuthRequest, res: Response, next) => {
   try {
     const salonId = req.user!.salonId;
     const { customers } = req.body;
@@ -294,7 +294,7 @@ router.post('/import', authenticate, async (req: AuthRequest, res: Response, nex
 });
 
 // POST /api/customers/merge - Merge duplicate customers
-router.post('/merge', authenticate, async (req: AuthRequest, res: Response, next) => {
+router.post('/merge', authenticate, requireManager, async (req: AuthRequest, res: Response, next) => {
   try {
     const { keepId, mergeIds } = req.body;
     if (!keepId || !Array.isArray(mergeIds) || mergeIds.length === 0) {
@@ -423,7 +423,7 @@ router.put('/:id', authenticate, async (req: AuthRequest, res: Response, next) =
 });
 
 // DELETE /api/customers/:id - Soft delete (deactivate)
-router.delete('/:id', authenticate, async (req: AuthRequest, res: Response, next) => {
+router.delete('/:id', authenticate, requireManager, async (req: AuthRequest, res: Response, next) => {
   try {
     await prisma.customer.update({
       where: { id: req.params.id },

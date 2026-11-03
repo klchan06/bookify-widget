@@ -11,6 +11,7 @@ import { EmptyState } from '../components/EmptyState';
 import { useServices, useCreateService, useUpdateService, useDeleteService } from '../hooks/useServices';
 import { useEmployees } from '../hooks/useEmployees';
 import { EmployeePricingPanel } from '../components/EmployeePricingPanel';
+import { useAuth, useIsManager } from '../hooks/useAuth';
 import type { Service } from '@bookify/shared';
 
 const CATEGORIES = [
@@ -46,6 +47,8 @@ export function ServicesPage() {
   const createService = useCreateService();
   const updateService = useUpdateService();
   const deleteService = useDeleteService();
+  const { user } = useAuth();
+  const isManager = useIsManager();
 
   // 'general' = basisdiensten beheren; anders een employeeId = prijzen per medewerker
   const [activeTab, setActiveTab] = useState<string>('general');
@@ -216,6 +219,23 @@ export function ServicesPage() {
 
   const activeEmployees = (employees || []).filter((e) => e.isActive);
   const activeEmployee = activeEmployees.find((e) => e.id === activeTab);
+
+  // Een medewerker beheert alleen zijn eigen prijs en duur per dienst; de diensten
+  // zelf en de prijzen van collega's zijn voor eigenaar/admin.
+  if (!isManager && user) {
+    const me = (employees || []).find((e) => e.id === user.employeeId);
+    return (
+      <div className="space-y-6">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">Diensten</h1>
+          <p className="text-gray-500 mt-1">Stel je eigen prijs en duur per dienst in</p>
+        </div>
+        <div className="card p-0">
+          <EmployeePricingPanel employeeId={user.employeeId} employeeName={me?.name ?? 'jou'} />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">

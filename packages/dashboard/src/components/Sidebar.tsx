@@ -9,12 +9,13 @@ import {
   Settings,
   X,
 } from 'lucide-react';
+import { useIsManager } from '../hooks/useAuth';
 
 const navItems = [
   { to: '/', icon: LayoutDashboard, label: 'Dashboard' },
   { to: '/agenda', icon: Calendar, label: 'Agenda' },
   { to: '/diensten', icon: Scissors, label: 'Diensten' },
-  { to: '/medewerkers', icon: Users, label: 'Medewerkers' },
+  { to: '/medewerkers', icon: Users, label: 'Medewerkers', managerOnly: true },
   { to: '/klanten', icon: UserCircle, label: 'Klanten' },
   { to: '/instellingen', icon: Settings, label: 'Instellingen' },
 ];
@@ -25,6 +26,9 @@ interface SidebarProps {
 }
 
 export function Sidebar({ isOpen, onClose }: SidebarProps) {
+  const isManager = useIsManager();
+  const visibleItems = navItems.filter((item) => !item.managerOnly || isManager);
+
   return (
     <>
       {/* Mobile overlay */}
@@ -56,7 +60,7 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
 
         {/* Navigation */}
         <nav className="px-3 py-4 space-y-1">
-          {navItems.map((item) => (
+          {visibleItems.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
