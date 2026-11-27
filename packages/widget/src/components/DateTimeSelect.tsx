@@ -94,6 +94,10 @@ export const DateTimeSelect: React.FC<DateTimeSelectProps> = ({
     // (max ~3 maanden vooruit zoeken, daarna stoppen).
     const monthsAhead = (currentYear - today.getFullYear()) * 12 + (currentMonth - today.getMonth());
     if (monthsAhead < 3) {
+      // Lijst van deze maand wissen: anders ziet deze effect na het doorspringen nog
+      // de lege lijst van de vorige maand en slaat hij de volgende maand ook over
+      // (bijv. november leeg → december overgeslagen → 1 januari).
+      setAvailableDays(null);
       if (currentMonth === 11) {
         setCurrentMonth(0);
         setCurrentYear((y) => y + 1);
