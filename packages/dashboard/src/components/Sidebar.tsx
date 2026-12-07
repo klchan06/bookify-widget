@@ -15,7 +15,8 @@ const navItems = [
   { to: '/', icon: LayoutDashboard, label: 'Dashboard' },
   { to: '/agenda', icon: Calendar, label: 'Agenda' },
   { to: '/diensten', icon: Scissors, label: 'Diensten' },
-  { to: '/medewerkers', icon: Users, label: 'Medewerkers', managerOnly: true },
+  // Medewerker ziet hier alleen zijn eigen werktijden
+  { to: '/medewerkers', icon: Users, label: 'Medewerkers', employeeLabel: 'Mijn werktijden' },
   { to: '/klanten', icon: UserCircle, label: 'Klanten' },
   { to: '/instellingen', icon: Settings, label: 'Instellingen' },
 ];
@@ -27,7 +28,6 @@ interface SidebarProps {
 
 export function Sidebar({ isOpen, onClose }: SidebarProps) {
   const isManager = useIsManager();
-  const visibleItems = navItems.filter((item) => !item.managerOnly || isManager);
 
   return (
     <>
@@ -60,7 +60,7 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
 
         {/* Navigation */}
         <nav className="px-3 py-4 space-y-1">
-          {visibleItems.map((item) => (
+          {navItems.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
@@ -75,7 +75,7 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
               }
             >
               <item.icon className="w-5 h-5" />
-              {item.label}
+              {(!isManager && item.employeeLabel) || item.label}
             </NavLink>
           ))}
         </nav>

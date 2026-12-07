@@ -25,6 +25,7 @@ import {
 } from '../hooks/useEmployees';
 import type { SpecialDay } from '@bookify/shared';
 import toast from 'react-hot-toast';
+import { useAuth, useIsManager } from '../hooks/useAuth';
 
 const ROLE_OPTIONS = [
   { value: 'employee', label: 'Medewerker' },
@@ -103,7 +104,12 @@ function CalendarFeedModal({ employee, onClose }: { employee: Employee; onClose:
 }
 
 export function EmployeesPage() {
-  const { data: employees, isLoading } = useEmployees();
+  const { data: allEmployees, isLoading } = useEmployees();
+  const { user } = useAuth();
+  const isManager = useIsManager();
+  // Een medewerker beheert hier alleen zijn eigen werkuren, pauzes en vrije dagen;
+  // het team beheren (toevoegen, bewerken, rollen, verwijderen) is voor eigenaar/admin.
+  const employees = isManager ? allEmployees : allEmployees?.filter((e) => e.id === user?.employeeId);
   const createEmployee = useCreateEmployee();
   const updateEmployee = useUpdateEmployee();
   const deleteEmployee = useDeleteEmployee();
@@ -228,12 +234,16 @@ export function EmployeesPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Medewerkers</h1>
-          <p className="text-gray-500 mt-1">Beheer je team en werkuren</p>
+          <h1 className="text-2xl font-bold text-gray-900">{isManager ? 'Medewerkers' : 'Mijn werktijden'}</h1>
+          <p className="text-gray-500 mt-1">
+            {isManager ? 'Beheer je team en werkuren' : 'Stel je werkuren, pauzes en vrije dagen in'}
+          </p>
         </div>
-        <Button className="w-full sm:w-auto" icon={<Plus className="w-4 h-4" />} onClick={openCreate}>
-          Nieuwe medewerker
-        </Button>
+        {isManager && (
+          <Button className="w-full sm:w-auto" icon={<Plus className="w-4 h-4" />} onClick={openCreate}>
+            Nieuwe medewerker
+          </Button>
+        )}
       </div>
 
       {isLoading ? (
@@ -244,15 +254,17 @@ export function EmployeesPage() {
             title="Geen medewerkers"
             description="Voeg medewerkers toe aan je salon."
             action={
-              <Button icon={<Plus className="w-4 h-4" />} onClick={openCreate}>
-                Medewerker toevoegen
-              </Button>
+              isManager ? (
+                <Button icon={<Plus className="w-4 h-4" />} onClick={openCreate}>
+                  Medewerker toevoegen
+                </Button>
+              ) : undefined
             }
           />
         </div>
       ) : (
         <>
-          <div className="flex gap-1 border-b border-gray-200">
+          {isManager && <div className="flex gap-1 border-b border-gray-200">
             {(['active', 'inactive', 'all'] as const).map((f) => (
               <button
                 key={f}
@@ -267,7 +279,7 @@ export function EmployeesPage() {
                 <span className="ml-1.5 text-xs text-gray-400">({counts[f]})</span>
               </button>
             ))}
-          </div>
+          </div>}
           {filteredEmployees.length === 0 ? (
             <div className="card">
               <p className="text-center py-8 text-gray-500 text-sm">
@@ -309,18 +321,22 @@ export function EmployeesPage() {
                     <Button size="sm" variant="ghost" icon={<CalendarClock className="w-4 h-4" />} onClick={() => setFeedEmployee(emp)}>
                       Agenda
                     </Button>
-                    <Button size="sm" variant="ghost" icon={<Pencil className="w-4 h-4" />} onClick={() => openEdit(emp)}>
-                      Bewerk
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      icon={<Power className="w-4 h-4" />}
-                      onClick={() => toggleActive(emp)}
-                      className={emp.isActive ? 'text-orange-500 hover:text-orange-700 hover:bg-orange-50' : 'text-green-600 hover:text-green-700 hover:bg-green-50'}
-                      title={emp.isActive ? 'Deactiveren' : 'Activeren'}
-                    />
-                    {emp.role !== 'owner' && (
+                    {isManager && (
+                      <>
+                        <Button size="sm" variant="ghost" icon={<Pencil className="w-4 h-4" />} onClick={() => openEdit(emp)}>
+                          Bewerk
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          icon={<Power className="w-4 h-4" />}
+                          onClick={() => toggleActive(emp)}
+                          className={emp.isActive ? 'text-orange-500 hover:text-orange-700 hover:bg-orange-50' : 'text-green-600 hover:text-green-700 hover:bg-green-50'}
+                          title={emp.isActive ? 'Deactiveren' : 'Activeren'}
+                        />
+                      </>
+                    )}
+                    {isManager && emp.role !== 'owner' && (
                       <Button
                         size="sm"
                         variant="ghost"

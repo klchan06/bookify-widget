@@ -7,6 +7,7 @@ import {
   Users,
   MoreHorizontal,
 } from 'lucide-react';
+import { useIsManager } from '../hooks/useAuth';
 
 interface BottomTabBarProps {
   /** Opent de sidebar met de overige menu-items (Diensten, Instellingen, …) */
@@ -17,7 +18,8 @@ const tabs = [
   { to: '/', icon: LayoutDashboard, label: 'Home', end: true },
   { to: '/agenda', icon: Calendar, label: 'Agenda', end: false },
   { to: '/klanten', icon: UserCircle, label: 'Klanten', end: false },
-  { to: '/medewerkers', icon: Users, label: 'Team', end: false },
+  // Medewerker ziet hier alleen zijn eigen werktijden
+  { to: '/medewerkers', icon: Users, label: 'Team', employeeLabel: 'Werktijden', end: false },
 ];
 
 /**
@@ -25,6 +27,8 @@ const tabs = [
  * Geeft snelle toegang tot de belangrijkste secties; "Meer" opent de sidebar.
  */
 export function BottomTabBar({ onMore }: BottomTabBarProps) {
+  const isManager = useIsManager();
+
   return (
     <nav
       className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur border-t border-gray-200 app-tabbar-safe"
@@ -45,7 +49,7 @@ export function BottomTabBar({ onMore }: BottomTabBarProps) {
             {({ isActive }) => (
               <>
                 <tab.icon className="w-6 h-6" strokeWidth={isActive ? 2.4 : 1.9} />
-                <span>{tab.label}</span>
+                <span>{(!isManager && tab.employeeLabel) || tab.label}</span>
               </>
             )}
           </NavLink>

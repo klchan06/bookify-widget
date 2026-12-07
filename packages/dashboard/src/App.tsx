@@ -4,7 +4,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'react-hot-toast';
 
 import { useAuthStore } from './store/authStore';
-import { useIsManager } from './hooks/useAuth';
 import { Layout } from './components/Layout';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { LoadingScreen } from './components/LoadingScreen';
@@ -30,11 +29,6 @@ const queryClient = new QueryClient({
     },
   },
 });
-
-/** Pagina's voor eigenaar/admin; een medewerker gaat terug naar het dashboard. */
-function ManagerOnly({ children }: { children: React.ReactElement }) {
-  return useIsManager() ? children : <Navigate to="/" replace />;
-}
 
 function AppRoutes() {
   const { isLoading, isAuthenticated, initialize } = useAuthStore();
@@ -70,7 +64,7 @@ function AppRoutes() {
         <Route path="/" element={<DashboardPage />} />
         <Route path="/agenda" element={<AgendaPage />} />
         <Route path="/diensten" element={<ServicesPage />} />
-        <Route path="/medewerkers" element={<ManagerOnly><EmployeesPage /></ManagerOnly>} />
+        <Route path="/medewerkers" element={<EmployeesPage />} />
         <Route path="/klanten" element={<CustomersPage />} />
         <Route path="/instellingen" element={<SettingsPage />} />
       </Route>
